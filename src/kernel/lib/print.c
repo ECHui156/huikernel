@@ -59,7 +59,53 @@ static void printptr(uint64 x)
 */
 void printf(const char *fmt, ...)
 {
+    va_list ap;
+    char *s;
+    int i;
 
+    va_start(ap, fmt);
+    spinlock_acquire(&print_lk);
+
+    for (i = 0; fmt[i] != '\0'; i++)
+    {
+        if (fmt[i] != '%')
+        {
+            uart_putc_sync(fmt[i]);
+            continue;
+        }
+
+        i++;
+        switch (fmt[i])
+        {
+        case 'd':
+            printint(va_arg(ap, int), 10, 1);
+            break;
+        case 'p':
+            printint(va_arg(ap, uint32), 16, 0);
+            break;
+        case 'x':
+            printptr(va_arg(ap, uint64));
+            break;
+        case 'c':
+            uart_putc_sync((char)va_arg(ap, int));
+            break;
+        case 's':
+            s = va_arg(ap, char *);
+            for (; *s; s++)
+                uart_putc_sync(*s);
+            break;
+        case '%':
+            uart_putc_sync('%');
+            break;
+        default:
+            uart_putc_sync('%');
+            uart_putc_sync(fmt[i]);
+            break;
+        }
+    }
+
+    spinlock_release(&print_lk);
+    va_end(ap);
 }
 
 
@@ -79,5 +125,6 @@ void panic(const char *s)
 /* 如果不满足条件, 则调用panic */
 void assert(bool condition, const char *warning)
 {
-
+    if (!condition)
+        panic(warning);
 }
