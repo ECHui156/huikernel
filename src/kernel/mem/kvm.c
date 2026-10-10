@@ -1,5 +1,9 @@
 #include "mod.h"
 
+// CLINT和PLIC需要映射的寄存器区域大小
+#define CLINT_SIZE 0x10000
+#define PLIC_SIZE 0x400000
+
 // 内核页表
 static pgtbl_t kernel_pgtbl;
 
@@ -9,7 +13,35 @@ static pgtbl_t kernel_pgtbl;
 // 提示：使用 VA_TO_VPN + PTE_TO_PA + PA_TO_PTE
 pte_t *vm_getpte(pgtbl_t pgtbl, uint64 va, bool alloc)
 {
+    assert(pgtbl != NULL, "vm_getpte: pgtbl is NULL");
+    assert(va < VA_MAX, "vm_getpte: va out of range");
 
+    // 依次查询顶级、次级页表, 逐步下降到低级页表
+    for (int level = 2; level > 0; level--)
+    {
+        pte_t *pte = &pgtbl[VA_TO_VPN(va, level)];
+
+        if (*pte & PTE_V)
+        {
+            // 有效的PTE不能是叶子节点, 必须是下一级页表所在物理页
+            assert(PTE_CHECK(*pte), "vm_getpte: non-leaf pte must be a page table");
+            pgtbl = (pgtbl_t)PTE_TO_PA(*pte);
+        }
+        else if (alloc)
+        {
+            // 申请一个物理页作为下一级页表, 清空后填入当前PTE
+            pgtbl_t new_pgtbl = (pgtbl_t)pmem_alloc(true);
+            memset(new_pgtbl, 0, PGSIZE);
+            *pte = PA_TO_PTE(new_pgtbl) | PTE_V;
+            pgtbl = new_pgtbl;
+        }
+        else
+        {
+            return NULL;
+        }
+    }
+
+    return &pgtbl[VA_TO_VPN(va, 0)];
 }
 
 // 在pgtbl中建立 [va, va + len) -> [pa, pa + len) 的映射
@@ -18,21 +50,70 @@ pte_t *vm_getpte(pgtbl_t pgtbl, uint64 va, bool alloc)
 // 注意: perm 应该如何使用
 void vm_mappages(pgtbl_t pgtbl, uint64 va, uint64 pa, uint64 len, int perm)
 {
+    assert(pgtbl != NULL, "vm_mappages: pgtbl is NULL");
+    assert(va % PGSIZE == 0, "vm_mappages: va not page-aligned");
+    assert(pa % PGSIZE == 0, "vm_mappages: pa not page-aligned");
+    assert(len > 0, "vm_mappages: len must be positive");
+    assert(va < VA_MAX && len <= VA_MAX - va, "vm_mappages: mapping out of va range");
 
+    // 按4KB为单位逐页建立映射, len不足一页时也映射一页
+    for (uint64 offset = 0; offset < len; offset += PGSIZE)
+    {
+        pte_t *pte = vm_getpte(pgtbl, va + offset, true);
+        assert(pte != NULL, "vm_mappages: failed to get pte");
+
+        // PTE_V标志位由函数负责设置, perm为调用者指定的读/写/执行权限
+        *pte = PA_TO_PTE(pa + offset) | perm | PTE_V;
+    }
 }
 
 // 解除pgtbl中[va, va+len)区域的映射
 // 如果freeit == true则释放对应物理页, 默认是用户的物理页
 void vm_unmappages(pgtbl_t pgtbl, uint64 va, uint64 len, bool freeit)
 {
+    assert(pgtbl != NULL, "vm_unmappages: pgtbl is NULL");
+    assert(va % PGSIZE == 0, "vm_unmappages: va not page-aligned");
+    assert(len > 0, "vm_unmappages: len must be positive");
+    assert(va < VA_MAX && len <= VA_MAX - va, "vm_unmappages: mapping out of va range");
 
+    for (uint64 offset = 0; offset < len; offset += PGSIZE)
+    {
+        pte_t *pte = vm_getpte(pgtbl, va + offset, false);
+        assert(pte != NULL, "vm_unmappages: pte not found");
+        assert(*pte & PTE_V, "vm_unmappages: page not mapped");
+        assert(!PTE_CHECK(*pte), "vm_unmappages: pte must be a leaf");
+
+        if (freeit)
+            pmem_free(PTE_TO_PA(*pte), false);
+
+        *pte = 0;
+    }
 }
 
 // 完成UART、CLINT、PLIC、内核代码区、内核数据区、可分配区域的页表映射
 // 相当于部分填充kernel_pgtbl
 void kvm_init()
 {
+    // 申请一个物理页作为内核的顶级页表
+    kernel_pgtbl = (pgtbl_t)pmem_alloc(true);
+    memset(kernel_pgtbl, 0, PGSIZE);
 
+    // 硬件寄存器区域(虚拟地址等于物理地址的直接映射, 只能读写)
+    vm_mappages(kernel_pgtbl, UART_BASE, UART_BASE, PGSIZE, PTE_R | PTE_W);
+    vm_mappages(kernel_pgtbl, CLINT_BASE, CLINT_BASE, CLINT_SIZE, PTE_R | PTE_W);
+    vm_mappages(kernel_pgtbl, PLIC_BASE, PLIC_BASE, PLIC_SIZE, PTE_R | PTE_W);
+
+    // 内核代码区 KERNEL_BASE ~ KERNEL_DATA, 可读可执行
+    vm_mappages(kernel_pgtbl, KERNEL_BASE, KERNEL_BASE,
+                (uint64)KERNEL_DATA - KERNEL_BASE, PTE_R | PTE_X);
+
+    // 内核数据区 KERNEL_DATA ~ ALLOC_BEGIN, 可读可写
+    vm_mappages(kernel_pgtbl, (uint64)KERNEL_DATA, (uint64)KERNEL_DATA,
+                (uint64)ALLOC_BEGIN - (uint64)KERNEL_DATA, PTE_R | PTE_W);
+
+    // 可用内存区域 ALLOC_BEGIN ~ ALLOC_END, 可读可写
+    vm_mappages(kernel_pgtbl, (uint64)ALLOC_BEGIN, (uint64)ALLOC_BEGIN,
+                (uint64)ALLOC_END - (uint64)ALLOC_BEGIN, PTE_R | PTE_W);
 }
 
 // 每个CPU都需要调用, 从不使用页表切换到使用内核页表

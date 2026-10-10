@@ -32,6 +32,9 @@ typedef struct alloc_region
     page_node_t list_head; // 可分配链的链头节点
 } alloc_region_t;
 
+// 物理内存管理: kern_region和user_region定义于pmem.c中
+extern alloc_region_t kern_region, user_region;
+
 /*
     物理内存的布局情况:
     KERNEL_BASE ~ KERNEL_DATA  内核程序kernel-qemu.elf的代码区域 (不可分配回收)
