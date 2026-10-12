@@ -73,9 +73,11 @@ sfence_vma();
 ### 2.4 启动流程与测试组织
 
 - cpu-0 依次执行 `print_init / pmem_init / kvm_init` 并开启 MMU，然后打印、置 `started = 1`；
-- cpu-1 自旋等待 `started`（配合 `__sync_synchronize()`），确保内核页表就绪后才调用 `kvm_inithart`，让两个 hart 都开启页表；之后 cpu-1 只打印启动信息，测试全部在 cpu-0 上串行执行；
-- 测试顺序为 `test_case_2 → 第二阶段 test-1 → test_mapping_and_unmapping`。`test_case_2` 必须在前面：它的 `Expected allocable = 总页数 - TEST_CNT` 断言假设用户区没有被其他测试占用，而第二阶段的 test-1 会泄漏 `mem[0..4]` 五个用户页；
-- 内存耗尽用例 `test_case_1` 会 panic 终止系统，通过宏 `RUN_PANIC_TEST` 控制，默认不参与正常测试流程。
+- cpu-1 自旋等待 `started`（配合 `__sync_synchronize()`），确保内核页表就绪后才调用 `kvm_inithart`，让两个 hart 都开启页表；
+- 测试分三部分：
+  1. **cpu-0 串行测试**：先运行 README 用例 `test_case_2 → 第二阶段 test-1 → test_mapping_and_unmapping`（保证输出与图片一致），再运行补充用例 `test_vm_getpte → test_vm_boundaries → test_pmem_regions → test_pmem_order`。因为 `test_case_2` 的 `Expected allocable = 总页数 - TEST_CNT` 断言假设用户区没有被其他测试占用，所以它必须排在最前；
+  2. **双核并发压力测试**（`test_pmem_concurrent`）：cpu-1 一直等到串行测试结束，然后与 cpu-0 一起申请/验证/释放用户区各 1024 页和内核区各 400 页，结束时断言两个区域的计数完全复原，专门检验锁；
+  3. **负向测试**：验证各 panic 路径，通过宏 `NEGATIVE_TEST` 选择用例编号，默认 0 不运行。
 
 ## 3. 运行结果
 
@@ -85,21 +87,21 @@ sfence_vma();
 
 ```
 === test_case_2: Phase 1 - Allocate User Pages ===
-Allocated user page[0] @ 80405000
-Allocated user page[1] @ 80406000
+Allocated user page[0] @ 80412000
+Allocated user page[1] @ 80413000
 ...
-Allocated user page[9] @ 8040e000
+Allocated user page[9] @ 8041b000
 === test_case_2: Phase 2 - Pre-free Check ===
-Expected allocable: 31729, Actual: 31729
+Expected allocable: 31716, Actual: 31716
 === test_case_2: Phase 3 - Free Pages ===
 ...
 === test_case_2: Phase 4 - Post-free Check ===
-Expected allocable: 31739, Actual: 31739
-Free list head @ 8040e000
+Expected allocable: 31726, Actual: 31726
+Free list head @ 8041b000
 === test_case_2: Phase 5 - Reallocate & Verify Zero ===
-Reallocated page[0] @ 8040e000
+Reallocated page[0] @ 8041b000
 Zero verification passed
-Reallocated page[1] @ 8040d000
+Reallocated page[1] @ 8041a000
 Zero verification passed
 ...
 test_case_2 passed!
@@ -112,25 +114,25 @@ test_case_2 passed!
 ```
 test-1
 
-level-2 pgtbl: pa = 8004c000
-.. level-1 pgtbl 0: pa = 8004d000
-.. .. level-0 pgtbl 0: pa = 8004e000
-.. .. .. physical page 0: pa = 8040f000 flags = 3
-.. .. .. physical page 10: pa = 80410000 flags = 7
-.. .. level-0 pgtbl 1: pa = 8004f000
-.. .. .. physical page 0: pa = 80411000 flags = 11
-.. level-1 pgtbl 1: pa = 80050000
-.. .. level-0 pgtbl 0: pa = 80051000
-.. .. .. physical page 0: pa = 80411000 flags = 11
-.. level-1 pgtbl 255: pa = 80052000
-.. .. level-0 pgtbl 511: pa = 80053000
-.. .. .. physical page 511: pa = 80413000 flags = 5
+level-2 pgtbl: pa = 80059000
+.. level-1 pgtbl 0: pa = 8005a000
+.. .. level-0 pgtbl 0: pa = 8005b000
+.. .. .. physical page 0: pa = 8041c000 flags = 3
+.. .. .. physical page 10: pa = 8041d000 flags = 7
+.. .. level-0 pgtbl 1: pa = 8005c000
+.. .. .. physical page 0: pa = 8041e000 flags = 11
+.. level-1 pgtbl 1: pa = 8005d000
+.. .. level-0 pgtbl 0: pa = 8005e000
+.. .. .. physical page 0: pa = 8041e000 flags = 11
+.. level-1 pgtbl 255: pa = 8005f000
+.. .. level-0 pgtbl 511: pa = 80060000
+.. .. .. physical page 511: pa = 80420000 flags = 5
 
 test-2
 
 ...
-.. .. .. physical page 0: pa = 8040f000 flags = 5
-.. .. level-0 pgtbl 1: pa = 8004f000
+.. .. .. physical page 0: pa = 8041c000 flags = 5
+.. .. level-0 pgtbl 1: pa = 8005c000
 ...
 test_mapping_and_unmapping passed!
 all tests passed!
@@ -140,27 +142,42 @@ all tests passed!
 - 解映射后 `PGSIZE*10` 和 `PGSIZE*512` 处的物理页消失、`va = 0` 的权限被覆盖为 `V|W`（即 test-2 中重映射），中间页表保留，与图片一致；
 - 实际地址与图片略有不同（内核体积、分配历史不同），但结构、页表层级、标志位完全一致。`%p` 按 lab-1 中「32 位无符号十六进制」的定义输出，因此没有 `0x00000000` 前缀。
 
-连续 3 次运行均为 `all tests passed!`，无 panic、无断言失败；cpu-1 的启动信息可能插入到 cpu-0 的输出之间，但每行都完整，说明 `printf` 的锁在开启 MMU 后依旧有效。
+连续 5 次运行均为 `all tests passed!`，无 panic、无断言失败；cpu-1 的启动信息可能插入到 cpu-0 的输出之间，但每行都完整，说明 `printf` 的锁在开启 MMU 后依旧有效。
+
+在 README 用例之外还补充了测试（见第 4 节），完整运行的结尾为：
+
+```
+test_case_2 passed!
+test_mapping_and_unmapping passed!
+test_vm_getpte passed!
+test_vm_boundaries passed!
+test_pmem_regions passed!
+test_pmem_order passed!
+test_pmem_concurrent passed!
+all tests passed!
+```
 
 ## 4. 补充测试
 
-> README 的用例只是起点，以下为额外验证：panic 用例通过宏开关控制，多核并发用例用一次独立的启动验证，均未参与默认流程。
+> README 的用例只是起点，以下为额外验证：正向测试在默认流程中运行，负向测试通过 `NEGATIVE_TEST` 选择，一次启动只验证一个 panic 路径。
 
-### 4.1 内存耗尽 panic
+### 4.1 正向测试
 
-置 `RUN_PANIC_TEST=1` 后，`test_case_1` 不断申请内核区物理页直至耗尽，实际输出：
+| 用例 | 覆盖点 |
+| --- | --- |
+| `test_pmem_concurrent` | 双核各申请 1024 个用户页 + 400 个内核页，写入带 CPU 编号的整页标记，等对方完成后互验内容（重复分配会立刻暴露），再全部释放并断言两个区域的计数完全复原 |
+| `test_pmem_regions` | `ALLOC_BEGIN / ALLOC_END` 布局、内核/用户区域相邻且不重叠、分配页归属正确、整页读写完整性、释放后重分配得到同一页且清零 |
+| `test_pmem_order` | 空闲链表「后释放先分配」的后进先出顺序 |
+| `test_vm_getpte` | 中间页表缺失时返回 `NULL`、`alloc` 不影响已存在 PTE 的指针、同一 2MB 内复用低级页表、跨 2MB 恰好新增一个页表页 |
+| `test_vm_boundaries` | `len = 3 * PGSIZE + 123` 的非整页多页映射（4 页）、部分解映射、覆盖映射（换物理页与权限）、长度不足一页时不越界映射 |
 
-```
-=== test_case_1: exhaust kernel region ===
-pmem_alloc: kern_region has no free page
-panic! pmem_alloc: out of physical memory
-```
-
-内核区耗尽后正确进入 `panic` 并锁死，验证了 `pmem_alloc` 的失败路径；把测试改为 `pmem_alloc(false)` 可以同样验证用户区。
+其中 `test_vm_boundaries` 需要 4 个连续物理页：前面的测试会产生少量碎片，所以从链表头开始申请并扫描连续片段；空闲链表的主体仍是连续升序，很快就能找到。
 
 ### 4.2 多核并发申请与释放
 
-物理页链表是本实验唯一的共享可变状态，`pmem_alloc / pmem_free` 全程持锁。单独用 README 第一阶段 test-1 的原始代码启动（两核各申请 512 个内核页、赋值后等对方完成再全部释放），实际输出：
+物理页链表是本实验唯一的共享可变状态，`pmem_alloc / pmem_free` 全程持锁。默认流程中的 `test_pmem_concurrent` 让两核各申请 1024 个用户页 + 400 个内核页，互验整页标记后全部释放，并在结束时断言两个区域的 `allocable` 完全复原。这里有一个细节：取基准值前需要先用屏障对齐两核，否则另一核可能抢在基准值读取之前就开始分配，造成「假泄漏」。
+
+另外用 README 第一阶段 test-1 的原始代码单独启动验证（两核各申请 512 个内核页、赋值后等对方完成再全部释放），实际输出：
 
 ```
 cpu 0 is booting!
@@ -174,16 +191,31 @@ cpu 0 free over
 cpu 1 free over
 ```
 
-共输出 1024 条申请记录，去重后仍是 1024 个不同地址：没有重复分配、没有 panic，`data = 16843009`（即 `0x01010101`）与 `memset(mem[i], 1, PGSIZE)` 一致，两核能安全地并发申请和释放全部内核页。随后又把正式的测试流程连续运行 3 次，均以 `all tests passed!` 结束，说明锁与链表操作在多核下是可靠的。
+共输出 1024 条申请记录，去重后仍是 1024 个不同地址：没有重复分配、没有 panic，`data = 16843009`（即 `0x01010101`）与 `memset(mem[i], 1, PGSIZE)` 一致，两核能安全地并发申请和释放全部内核页。随后又把正式的测试流程连续运行 5 次，均以 `all tests passed!` 结束，说明锁与链表操作在多核下是可靠的。
 
-### 4.3 边界与防御性检查
+### 4.3 负向测试（panic 路径）
 
-按照「防御性编程」的要求，在各入口都放了检查，让错误在函数边界暴露：
+按照「防御性编程」的要求，在各入口都放了检查，让错误在函数边界暴露。`negative_test` 覆盖全部检查点，把 `NEGATIVE_TEST` 置为编号后重新编译运行，15 个用例全部实际触发预期 panic：
 
-- `vm_getpte`：空页表指针、`va` 越界、中间 PTE 是叶子（不支持超级页）都会 panic；
-- `vm_mappages / vm_unmappages`：`va`/`pa` 页对齐、`len > 0`、`va + len <= VA_MAX`（用 `len <= VA_MAX - va` 避免加法溢出），解映射不存在的页面直接 panic；
-- `pmem_free`：页对齐与区域归属检查，防止释放越界地址破坏链表；
-- `pmem_init`：检查 `ALLOC_BEGIN / ALLOC_END` 的对齐与容量。
+| 编号 | 用例 | 实际 panic 信息 |
+| --- | --- | --- |
+| 1 | pmem_free 页未对齐 | `pmem_free: page not page-aligned` |
+| 2 | pmem_free 页不属于目标区域 | `pmem_free: page out of region` |
+| 3 | vm_mappages va 未对齐 | `vm_mappages: va not page-aligned` |
+| 4 | vm_mappages pa 未对齐 | `vm_mappages: pa not page-aligned` |
+| 5 | vm_mappages len 为 0 | `vm_mappages: len must be positive` |
+| 6 | vm_mappages 范围超过 VA_MAX | `vm_mappages: mapping out of va range` |
+| 7 | vm_mappages pgtbl 为空 | `vm_mappages: pgtbl is NULL` |
+| 8 | vm_unmappages 解除未映射的页 | `vm_unmappages: pte not found` |
+| 9 | vm_unmappages va 未对齐 | `vm_unmappages: va not page-aligned` |
+| 10 | vm_unmappages 范围超过 VA_MAX | `vm_unmappages: mapping out of va range` |
+| 11 | vm_getpte va 超过 VA_MAX | `vm_getpte: va out of range` |
+| 12 | vm_getpte 中间 PTE 是叶子 | `vm_getpte: non-leaf pte must be a page table` |
+| 13 | pmem_alloc 耗尽内核区 | `pmem_alloc: kern_region has no free page` + `panic!` |
+| 14 | pmem_alloc 耗尽用户区 | `pmem_alloc: user_region has no free page` + `panic!` |
+| 15 | vm_unmappages 页表存在但页未映射 | `vm_unmappages: page not mapped` |
+
+编号 13/14 是内存耗尽用例，会打印区域名后 panic 锁死；其余用例若没有触发 panic，主函数会主动 `panic("negative_test: expected panic was not triggered")`，因此「不 panic」也会被判定为失败。
 
 ## 5. 实验总结
 
