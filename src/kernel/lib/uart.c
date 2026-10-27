@@ -62,11 +62,50 @@ int uart_getc_sync(void)
 // 中断处理(键盘输入->屏幕输出)
 void uart_intr(void)
 {
+	// 读取IIR判断中断来源:
+	// bit0 = 0表示有中断, bits[3:1]是中断类型:
+	//   001 = 发送队列空, 010 = 接收数据可用
+	// (打开FIFO时bit6~7另有含义, 这里只关心低4位)
+	int iir = ReadReg(ISR);
+	if (iir & 0x01)
+		return; // 没有待处理的中断
+
+	int source = (iir >> 1) & 0x07;
+
+	// 发送队列空中断: 输出使用轮询方式, 关闭发送中断避免反复触发
+	if (source == 0x01)
+	{
+		WriteReg(IER, ReadReg(IER) & ~IER_TX_ENABLE);
+		return;
+	}
+
+	// 只有"接收数据可用"(010)或FIFO字符超时(110)才需要读取RHR
+	if (source != 0x02 && source != 0x06)
+		return;
+
 	while (1)
 	{
 		int c = uart_getc_sync();
 		if (c == -1)
-		break;
-		uart_putc_sync(c);
+			break;
+
+		if (c == '\r' || c == '\n')
+		{
+			// 回车/换行: 回到行首并换到下一行
+			uart_putc_sync('\r');
+			uart_putc_sync('\n');
+		}
+		else if (c == '\b' || c == 0x7f)
+		{
+			// Backspace/DEL: 退格, 用空格覆盖原字符, 再退格
+			uart_putc_sync('\b');
+			uart_putc_sync(' ');
+			uart_putc_sync('\b');
+		}
+		else
+		{
+			// 普通字符直接回显
+			uart_putc_sync(c);
+		}
 	}
 }

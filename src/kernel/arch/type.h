@@ -35,6 +35,7 @@ typedef enum
 #define MSTATUS_MPP_M (3L << 11)
 #define MSTATUS_MPP_S (1L << 11)
 #define MSTATUS_MPP_U (0L << 11)
+#define MSTATUS_MPIE (1L << 7)
 #define MSTATUS_MIE (1L << 3)
 
 /* Supervisor Status Register (sstatus) */

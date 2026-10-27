@@ -44,6 +44,16 @@ static char *exception_info[16] = {
 // 它是完整的内核态trap处理流程
 extern void kernel_vector();
 
+// scause低4位对应的S-mode中断编号
+#define IRQ_S_SOFTWARE 1 // S-mode软件中断 (M-mode时钟中断转发过来)
+#define IRQ_S_EXTERNAL 9 // S-mode外设中断 (PLIC)
+
+// 时钟中断测试:
+// 0 - 不输出
+// 1 - 每个tick输出一次"di da" (测试1)
+// 2 - 每个tick输出一次ticks (测试2)
+#define TIMER_TEST 1
+
 // 初始化trap中各个核心共享的东西
 void trap_kernel_init()
 {
@@ -62,6 +72,9 @@ void trap_kernel_inithart()
 
     // 填写内核态中断处理函数
     w_stvec((uint64)kernel_vector);
+
+    // 使能S-mode软件中断(接收M-mode转发的时钟中断)和外设中断(UART)
+    w_sie(r_sie() | SIE_SSIE | SIE_SEIE);
 
     // 打开中断
     intr_on();
@@ -87,6 +100,13 @@ void trap_kernel_handler()
         // 1-中断处理
         switch (trap_id) // 中断产生原因分类
         {
+        case IRQ_S_SOFTWARE: // S-mode软件中断: 时钟中断
+            timer_interrupt_handler();
+            break;
+
+        case IRQ_S_EXTERNAL: // S-mode外设中断: UART
+            external_interrupt_handler();
+            break;
 
         default: // 例外处理
             printf("\nunexpected interrupt: %s\n", interrupt_info[trap_id]);
@@ -109,7 +129,22 @@ void trap_kernel_handler()
 // 外设中断处理 (基于PLIC，lab-3只需要识别和处理UART中断)
 void external_interrupt_handler()
 {
+    // 向PLIC领取中断号, 没有中断时返回0
+    int irq = plic_claim();
 
+    if (irq == 0)
+        return;
+
+    if (irq == UART_IRQ)
+        uart_intr();
+    else
+    {
+        printf("unexpected external interrupt: irq = %d\n", irq);
+        panic("external_interrupt_handler: unexpected irq");
+    }
+
+    // 告知PLIC该中断处理完成
+    plic_complete(irq);
 }
 
 // 时钟中断处理 (基于CLINT)
@@ -118,7 +153,22 @@ void timer_interrupt_handler()
     // 由于sys_timer是共享资源, 但每个CPU都能收到时钟中断
     // 所以只需要指定一个CPU(CPU-0)负责更新时钟
     if(mycpuid() == 0)
+    {
+        uint64 before = timer_get_ticks();
         timer_update();
+        // 自检: 每次时钟中断ticks必须恰好加1
+        assert(timer_get_ticks() == before + 1, "timer_interrupt_handler: ticks update failed");
+    }
+
+#if TIMER_TEST == 1
+    // 测试1: 每个tick输出一次滴答
+    printf("cpu %d:di da\n", mycpuid());
+#elif TIMER_TEST == 2
+    // 测试2: 只让CPU-0输出系统时钟, 避免重复
+    if (mycpuid() == 0)
+        printf("ticks = %d\n", (int)timer_get_ticks());
+#endif
+
     // 清除 SSIP bit (S-mode software interrupt pending)
     // 宣布 S-mode 软件中断处理完成
     // 在 trap.S 里面有对应的两条命令, 去找找
