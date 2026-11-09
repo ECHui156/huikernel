@@ -4,6 +4,8 @@
 
 void print_init(void);
 void printf(const char *fmt, ...);
+void print_lock(void);
+void print_unlock(void);
 void panic(const char *s);
 void assert(bool condition, const char *warning);
 

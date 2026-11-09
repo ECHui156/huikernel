@@ -16,7 +16,8 @@
 | `src/kernel/arch/type.h` | 增加 `MSTATUS_MPIE` 宏 |
 | `src/kernel/trap/timer.c` | `timer_create / timer_update / timer_get_ticks`，用自旋锁保护全局 `ticks` |
 | `src/kernel/trap/trap_kernel.c` | 使能 `sie.SSIE/SEIE`；中断分发 case 1/9；`external_interrupt_handler`；时钟测试输出与 ticks 自检 |
-| `src/kernel/lib/uart.c` | 用 IIR 识别中断来源；关闭 TX 中断；回显普通字符、换行和 Backspace |
+| `src/kernel/lib/uart.c` | 用 IIR 识别中断来源；关闭 TX 中断；回显普通字符、换行和 Backspace；回显与 `printf` 共用 `print_lk` |
+| `src/kernel/lib/print.c` | 导出 `print_lock/print_unlock`，供 UART 中断回显等输出路径与 `printf` 串行化 |
 | `src/kernel/lib/type.h` | 修正 16550 IER 位定义（bit0=接收、bit1=发送） |
 | `src/kernel/main.c` | 双核初始化握手，CPU-0 完成共享初始化，两个 hart 各自开启 MMU 和中断 |
 
@@ -113,6 +114,8 @@ if (source == 0x01) { // 发送队列空
 if (source != 0x02 && source != 0x06) // 接收数据 / FIFO超时
     return;
 
+print_lock();
+
 while (1) {
     int c = uart_getc_sync();
     if (c == -1)
@@ -128,9 +131,13 @@ while (1) {
         uart_putc_sync(c);
     }
 }
+
+print_unlock();
 ```
 
 `\r` 和 `\n` 都按换行处理，统一输出 `\r\n`；`\b` 和 DEL（0x7f）按 Backspace 处理，输出 `\b \b`，先在终端上擦掉原字符再退回一格。
+
+回显路径还必须与 `printf` 串行化：`printf` 在 `print.c` 中持有静态的 `print_lk`，现在由 `print_lock/print_unlock` 把这把锁暴露给其它输出路径，`uart_intr` 在进入 drain 循环前获取同一把锁、循环结束后释放。这样多核下 `printf` 的一段输出与 UART 回显不会在字符级别交错；`uart_putc_sync` 内部的 `push_off/pop_off` 只负责本核中断安全，不能替代这把跨 CPU 的锁。
 
 ### 2.4 trap 入口与分发
 
@@ -239,6 +246,8 @@ abcdefghijklmnopqrstuvwxyz0123456789^H ^H^H ^H^H ^HEND^M
 
 回显完整，`di da` 行没有被截断或破坏；整个过程中无 panic。这说明 UART 接收中断、PLIC claim/complete、时钟软件中断可以同时工作。
 
+进一步用连续输入做压力测试（保持 `TIMER_TEST 1`，连续发送 100~120 个字符）：在 `uart_intr` 与 `printf` 共用 `print_lk` 之前，可观察到 `cpu 0:dai da` 这类字符级交错；加锁后连续 3 次测试，所有 `cpu 0/1:di da` 行完整，输入字符全部回显，无 panic。
+
 ### 4.3 异常委托负向测试
 
 临时在 CPU-0 打开中断后执行一条 `ecall`（测试代码未保留），验证 `medeleg` 是否把 S-mode 异常委托给 S-mode：
@@ -268,7 +277,7 @@ panic! trap_kernel_handler
 - M-mode 与 S-mode 的分工变得清晰：M-mode 只保留无法委托的时钟硬件操作，其余 trap 全部交给 S-mode；
 - 时钟中断走了“CLINT → M-mode `timer_vector` → SSIP → S-mode 软件中断 → `kernel_vector`”的完整两级路径，`mscratch` 是 M-mode 保存现场和传递参数的关键；
 - UART 中断需要同时理解 PLIC 和 16550 两层：PLIC 的 claim/complete 决定“是不是 UART”，IIR 决定“是接收还是发送”，任何一个判断错误都会表现为无回显或中断风暴；
-- trap 处理与锁的关系更具体：中断处理中 `sstatus.SIE` 自动关闭，`printf` 的 `push_off/pop_off` 不会错误地重新打开中断，因此可以在处理函数里安全打印。
+- trap 处理与锁的关系更具体：中断处理中 `sstatus.SIE` 自动关闭，`printf` 的 `push_off/pop_off` 不会错误地重新打开中断，因此可以在处理函数里安全打印；UART 回显与 `printf` 共用 `print_lk`，整个回显批次不会被其它 CPU 的 `printf` 从中间插入字符。
 
 测试也暴露了两个容易忽略的细节：`mret` 会从 `MPIE` 恢复 `MIE`，只改 `MPP` 不够；Makefile 没有自动头文件依赖，改宏之后必须清理重编译。这两点在后续实验修改常量或配置时仍会反复出现。
 

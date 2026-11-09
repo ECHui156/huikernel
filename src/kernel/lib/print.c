@@ -14,6 +14,17 @@ void print_init(void)
     spinlock_init(&print_lk, "printf");
 }
 
+/* 供UART中断回显等其它输出路径使用, 保证与printf共享UART的原子性 */
+void print_lock(void)
+{
+    spinlock_acquire(&print_lk);
+}
+
+void print_unlock(void)
+{
+    spinlock_release(&print_lk);
+}
+
 /* %d %p */
 static void printint(int xx, int base, int sign)
 {

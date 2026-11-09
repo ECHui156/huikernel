@@ -83,6 +83,9 @@ void uart_intr(void)
 	if (source != 0x02 && source != 0x06)
 		return;
 
+	// 回显与printf共用print_lk, 避免多核下字符级交错
+	print_lock();
+
 	while (1)
 	{
 		int c = uart_getc_sync();
@@ -108,4 +111,6 @@ void uart_intr(void)
 			uart_putc_sync(c);
 		}
 	}
+
+	print_unlock();
 }
