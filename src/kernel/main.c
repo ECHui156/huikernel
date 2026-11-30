@@ -2,6 +2,7 @@
 #include "lib/mod.h"
 #include "mem/mod.h"
 #include "trap/mod.h"
+#include "proc/mod.h"
 
 // cpu-0完成所有初始化后置1, 两个CPU再各自继续
 volatile static int started = 0;
@@ -24,6 +25,8 @@ int main()
         trap_kernel_init();
         trap_kernel_inithart();
 
+        // 创建第一个用户进程 proczero
+        proc_make_first();
 
         __sync_synchronize();
         started = 1;
