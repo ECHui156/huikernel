@@ -27,6 +27,7 @@
 | 2026-12-19 | 填写 `前置Spec.md` | `前置Spec.md` D1–D3 | 填写所有“学生填写”区域，内容精简 | 给出 D1–D3 六个区域的精简决策与验证描述 | 待小组复核是否采用 | 待按官方测试验证 |
 | 2026-12-19 | 实现 D1、D2 涉及的 TODO | `前置Spec.md` D1/D2；`src/kernel/trap/trap_user.c` | 先读并理解 README、前置 Spec，实现 D1、D2 涉及的 TODO 并记录在 AI 使用文档中 | 在 `trap_user_handler` 中记录 `sepc`、仅对 U-mode ecall 的保存 PC 加 4、分派 `SYS_helloworld` 并接入时钟/UART 中断分支；在 `trap_user_return` 中准备下次进入信息并设置返回状态，经高地址跳板调用 `user_return` | 已生成代码，待小组审查后采用 | `make target && make target/kernel/trap/trap_user.o` 编译通过（`-Wall -Werror`）；完整运行待 D3 首进程与页表映射实现后验证 |
 | 2026-12-19 | 实现 D3 涉及的 TODO | `前置Spec.md` D3；`src/kernel/proc/proc.c`、`src/kernel/mem/kvm.c` | 实现 D3 涉及的 TODO | 实现 `proc_pgtbl_init`、`proc_make_first`，并在 `kvm_init` 增加 `TRAMPOLINE` 与 `KSTACK(0)` 映射 | 已生成代码，待小组审查后采用 | `make build` 通过；`make run` 输出两行 `proczero: hello world` 后保持用户循环；管道输入 `a` 后可见 UART 回显；临时副本开启 `TIMER_TEST=1` 可见 `cpu 0:di da` |
+| 2026-12-19 | 完成 Lab4 提交材料与证据 | `docs/lab-4需提交文件/`、`前置Spec.md` | 完成所有还需处理的事项，并按 `Spec提交模板.md` 在 `docs/` 新建提交文件夹 | 修复 D3 重复文字；生成 `prompts.md`、`reflection.md`、`tests/self-test.md` 与三张真实运行截图；整理提交模板清单 | 待小组核对组员分工等个人信息 | 测试一/二与自主测试均在真实 QEMU 输出上捕获并渲染；自主测试使用临时副本连续 5 次系统调用 |
 
 ## 4. 单次协作详细记录模板
 
@@ -59,6 +60,22 @@
   - 时钟中断：在临时目录副本中把 `TIMER_TEST` 改为 1 运行，观察到两行 hello world 后持续输出 `cpu 0:di da`，程序未卡死、无重复系统调用；未修改原工作树的 `TIMER_TEST=0`。
   - 未单独验证：时钟分支的临时标记按 README 在正式测试二时再添加并截图；副核 `started` 等待因 `main.c` 当前骨架行为未改动，未视为失败。
 - **关联**：本记录；代码文件 `src/kernel/proc/proc.c`、`src/kernel/mem/kvm.c`；未提交。
+
+### AI-20261219-05 · 2026-12-19 · 整理 Lab4 提交材料与真实运行截图
+
+- **版本与范围**：`lab-4`（起点 `bc45efe` 工作树）；按 `Spec提交模板.md` 在 `docs/lab-4需提交文件/` 整理提交材料；修正 `前置Spec.md` D3 第 3 条重复拼接文字。
+- **工具与模型**：Claude Code；实际模型待小组按会话/服务商记录核实。
+- **场景与输入**：用户提示：“完成所有还需处理的事项，对于Spec提交模板.md中提到需要提交的文件，在docs/中新建一个文件夹‘lab-4需提交文件’放置”。
+- **AI 成果**：
+  - 复制完成后的 `前置Spec.md` 到提交目录，编写 `prompts.md`、`reflection.md`、`tests/self-test.md`，并复制/补全 `Spec提交模板.md` 清单。
+  - 实际运行 QEMU 捕获终端输出并渲染为 `tests/official-test-1.png`、`tests/official-test-2.png`、`tests/self-test.png`；其中官方测试二使用临时副本在时钟分支加入一次调试输出并输入 `a`、回车、`b`；自主测试使用临时副本连续调用 5 次 `SYS_helloworld`。
+- **人工处置**：待小组核对组员与分工、审查提交材料、决定是否提交 Git。
+- **验证**：
+  - `official-test-1`：两行 `proczero: hello world` 后无重复输出。
+  - `official-test-2`：显示 `proczero: timer interrupt` 及 UART 回显 `a`、`b`（回车后换行）。
+  - `self-test`：恰好 5 行 `proczero: hello world`，无重复输出。
+  - 原工作树 `src/user/initcode.c` 与 `TIMER_TEST=0` 保持不变，未保留临时调试输出。
+- **关联**：`docs/lab-4需提交文件/`；`docs/ai-usage.md`；未提交。
 
 ### 记录 N：<任务名称>
 
