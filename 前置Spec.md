@@ -69,11 +69,15 @@
 
 **本组决策（学生填写）：**
 
-> 在此填写。
+> 1. 读 `scause`：最高位为 0（同步异常）且低 4 位为 8，即 U-mode `ecall`；不能只看低 4 位。
+> 2. 进入 `trap_user_handler` 后先把 `r_sepc()` 记入 `tf->user_to_kern_epc`；仅在这个 ecall 分支将其 `+4` 一次，`trap_user_return` 只把它写入 `sepc`，不再修改。不更新则 `sret` 返回同一条 `ecall`，反复触发同一系统调用。
+> 3. 例如用户态时钟/UART 中断（`scause` 最高位为 1，低位为 1/9）或页故障：必须按原 PC 继续或按异常处理，不能照搬 `+4`，否则会跳过用户指令或掩盖异常。
 
 **理由、失败现象与验证方法（学生填写）：**
 
-> 在此填写。
+> 理由：`ecall` 是同步异常，`sepc` 指向该 4 字节指令，返回需越过它；中断/页故障应恢复原 PC。
+> 失败现象：忘记 `+4` 时返回后重复执行同一 `ecall`，终端会不断打印 `proczero: hello world`；重复 `+4` 则可能跳过第二次调用或触发非法取指。
+> 验证：官方测试一（`make clean && make run`）应恰好输出两行 `proczero: hello world` 后不再重复；可用连续多次 `SYS_helloworld` 的自主测试确认每次只前进一次。
 
 ### D2：U→S→U 的最小流程
 
@@ -85,11 +89,20 @@
 
 **本组决策（学生填写）：**
 
-> 在此填写。
+> 顺序：`ecall` → `user_vector` → `trap_user_handler` → `trap_user_return` → `user_return` → `sret`。
+> - `ecall`：`a7` 携带调用号；硬件保存 `sepc/scause/sstatus` 并跳 `stvec`，不保存通用寄存器、不换栈和页表。
+> - `user_vector`：`csrrw a0, sscratch, a0` 取得 `TRAPFRAME` 并暂存用户 `a0`；将用户通用寄存器保存到 trapframe；载入内核栈顶、hartid、`trap_user_handler`、内核 `satp`，切内核页表后跳转（保存现场）。
+> - `trap_user_handler`：记录 `sepc` 到 `tf->user_to_kern_epc`，把 `stvec` 改为 `kernel_vector`；按 `scause` 处理 ecall 或中断，最后调用 `trap_user_return`。
+> - `trap_user_return`：填写下次进入内核的 `tf->user_to_kern_*` 字段；`stvec = TRAMPOLINE + (user_vector - trampoline)`，把保存的 PC 写入 `sepc`，设置返回 U-mode 的 `sstatus`，经高地址 `user_return` 传入 `TRAPFRAME` 与用户页表 SATP。
+> - `user_return`：切用户页表；从 trapframe 恢复通用寄存器，最后 `csrrw a0, sscratch, a0` 恢复用户 `a0` 并让 `sscratch` 保存 `TRAPFRAME`（恢复现场）。
+> - `sret`：按 `sepc` 与 `sstatus` 回到 U-mode 继续执行。
+> 首次进入不经过 `ecall`/`user_vector`：`proc_make_first → swtch → trap_user_return → user_return → sret → 用户 main`。
 
 **理由、失败现象与验证方法（学生填写）：**
 
-> 在此填写。
+> 理由：用户 trap 先在高地址跳板保存现场，进入 C 代码前必须切到进程内核栈和内核页表；`trapframe` 保存用户往返现场，`context` 只用于 `swtch` 切换内核执行流。
+> 失败现象：若 `user_vector` 未保存或 `user_return` 未恢复 `a7`，第二次系统调用可能取到错误调用号，只输出一行或无输出。
+> 验证：官方测试一输出两行后保持用户循环，可验证两次 U→S→U 往返；官方测试二观察时钟标记和 UART 回显后仍能返回用户循环。
 
 ### D3：首进程可运行条件
 
@@ -101,11 +114,16 @@
 
 **本组决策（学生填写）：**
 
-> 在此填写。
+> 1. `proczero.pgtbl`：`proc_pgtbl_init(trapframe)` 返回的用户页表根 → 供内核返回用户态时构造并写入用户页表 SATP 值，为用户程序提供地址空间。 → 缺失/无效时切换页表后取指页错误，无法输出。
+> 2. `tf->user_to_kern_epc`：`USER_BASE`（0x1000，用户 `main` 入口） → `trap_user_return` 将其写入 `sepc`，`sret` 进入用户程序 → 未设置或错误时返回后取指异常，看不到 hello world。
+> 3. 用户代码/数据页映射：申请一个清零后的用户物理页，确认 initcode_len <= PGSIZE，将 initcode_len 字节的裸二进制镜像复制到该页，再映射到 USER_BASE，权限包含 PTE_R | PTE_W | PTE_X | PTE_U → 供用户程序取指和访问数据 → 缺失映射、无 X 或无 U 权限时，用户入口可能立即触发取指页故障。
+> 用官方测试一观察：若这三项正常，`sret` 能进入用户 `main` 并完成两次 `ecall`，输出两行 `proczero: hello world`；缺失对应项时无输出并出现页错误/异常。
 
 **理由、失败现象与验证方法（学生填写）：**
 
-> 在此填写。
+> 理由：这三项分别保证用户地址空间可用、首条用户指令地址正确、用户入口页可执行且用户可访问；任一缺失都无法完成首次进入。
+> 失败现象：例如 `USER_BASE` 映射缺失或无 `PTE_U`/`PTE_X`，`sret` 返回用户入口后立即取指页错误，终端没有 `proczero: hello world`。
+> 验证：官方测试一 `make clean && make run`，预期恰好两行 `proczero: hello world` 后保持用户循环不重复；这证明首进程入口与用户地址空间工作正常。
 
 不要写逐行实现方案，也不要让 AI 一次性“完成 Lab4”。先写清上述决策，再让 AI 根据整份 Spec 修改对应 TODO，并逐项审查它是否遵守了这些事实。
 

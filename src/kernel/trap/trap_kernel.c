@@ -52,7 +52,7 @@ extern void kernel_vector();
 // 0 - 不输出
 // 1 - 每个tick输出一次"di da" (测试1)
 // 2 - 每个tick输出一次ticks (测试2)
-#define TIMER_TEST 1
+#define TIMER_TEST 0
 
 // 初始化trap中各个核心共享的东西
 void trap_kernel_init()

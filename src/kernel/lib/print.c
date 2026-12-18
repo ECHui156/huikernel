@@ -92,10 +92,10 @@ void printf(const char *fmt, ...)
             printint(va_arg(ap, int), 10, 1);
             break;
         case 'p':
-            printint(va_arg(ap, uint32), 16, 0);
+            printptr(va_arg(ap, uint64));
             break;
         case 'x':
-            printptr(va_arg(ap, uint64));
+            printint(va_arg(ap, uint32), 16, 0);
             break;
         case 'c':
             uart_putc_sync((char)va_arg(ap, int));

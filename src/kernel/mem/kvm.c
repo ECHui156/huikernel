@@ -7,6 +7,9 @@
 // 内核页表
 static pgtbl_t kernel_pgtbl;
 
+// in trampoline.S
+extern char trampoline[];
+
 // 根据pagetable,找到va对应的pte
 // 若设置alloc=true 则在PTE无效时尝试申请一个物理页
 // 成功返回PTE, 失败返回NULL
@@ -114,6 +117,13 @@ void kvm_init()
     // 可用内存区域 ALLOC_BEGIN ~ ALLOC_END, 可读可写
     vm_mappages(kernel_pgtbl, (uint64)ALLOC_BEGIN, (uint64)ALLOC_BEGIN,
                 (uint64)ALLOC_END - (uint64)ALLOC_BEGIN, PTE_R | PTE_W);
+
+    // 跳板页高地址别名，与用户页表映射到同一物理页
+    vm_mappages(kernel_pgtbl, TRAMPOLINE, (uint64)trampoline, PGSIZE, PTE_R | PTE_X);
+
+    // 首进程内核栈(KSTACK(0))
+    uint64 kstack_pa = (uint64)pmem_alloc(true);
+    vm_mappages(kernel_pgtbl, KSTACK(0), kstack_pa, PGSIZE, PTE_R | PTE_W);
 }
 
 // 每个CPU都需要调用, 从不使用页表切换到使用内核页表

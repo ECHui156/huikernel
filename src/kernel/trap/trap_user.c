@@ -1,4 +1,5 @@
 #include "mod.h"
+#include "../../user/syscall_num.h"
 
 // in trampoline.S
 extern char trampoline[];  // 内核和用户切换的代码
@@ -12,16 +13,104 @@ extern char kernel_vector[]; // 内核态trap处理流程, 进入内核后应当
 extern char *interrupt_info[16]; // 中断错误信息
 extern char *exception_info[16]; // 异常错误信息
 
+// scause低4位对应的S-mode中断编号
+#define IRQ_S_SOFTWARE 1 // S-mode软件中断 (M-mode时钟中断转发过来)
+#define IRQ_S_EXTERNAL 9 // S-mode外设中断 (PLIC)
+
 // 在user_vector()里面调用
 // 用户态trap处理的核心逻辑
 void trap_user_handler()
 {
+    uint64 sepc = r_sepc();       // 记录了发生异常时的PC值
+    uint64 sstatus = r_sstatus(); // 与特权模式和中断相关的状态信息
+    uint64 scause = r_scause();   // 引发trap的原因
+    uint64 stval = r_stval();     // 发生trap时保存的附加信息
 
+    // 确认trap来自U-mode且此时trap处于关闭状态
+    assert(!(sstatus & SSTATUS_SPP), "trap_user_handler: not from u-mode");
+    assert(intr_get() == 0, "trap_user_handler: interrupt enabled");
+
+    proc_t *p = myproc();
+    assert(p != NULL && p->tf != NULL, "trap_user_handler: no current proc");
+    trapframe_t *tf = p->tf;
+
+    // 先记录用户PC；只有U-mode ecall分支才需要将其前进4字节
+    tf->user_to_kern_epc = sepc;
+
+    // 内核处理期间若再次trap，应进入内核trap入口
+    w_stvec((uint64)kernel_vector);
+
+    int trap_id = scause & 0xf;
+
+    if (scause & 0x8000000000000000ul) {
+        // 中断：返回后从被打断的指令继续执行，不修改保存的PC
+        switch (trap_id) {
+        case IRQ_S_SOFTWARE: // S-mode软件中断: 时钟中断
+            timer_interrupt_handler();
+            break;
+
+        case IRQ_S_EXTERNAL: // S-mode外设中断: UART
+            external_interrupt_handler();
+            break;
+
+        default:
+            printf("\nunexpected interrupt: %s\n", interrupt_info[trap_id]);
+            printf("trap_id = %d, sepc = %p, stval = %p\n", trap_id, sepc, stval);
+            panic("trap_user_handler");
+        }
+    } else if (trap_id == 8) {
+        // U-mode ecall：越过当前的4字节ecall指令
+        tf->user_to_kern_epc += 4;
+
+        switch (tf->a7) {
+        case SYS_helloworld:
+            printf("proczero: hello world\n");
+            tf->a0 = 0;
+            break;
+
+        default:
+            printf("\nunknown syscall: a7 = %d, sepc = %p\n", (int)tf->a7, sepc);
+            panic("trap_user_handler");
+        }
+    } else {
+        // 其他异常暂不支持
+        printf("\nunexpected exception: %s\n", exception_info[trap_id]);
+        printf("trap_id = %d, sepc = %p, stval = %p\n", trap_id, sepc, stval);
+        panic("trap_user_handler");
+    }
+
+    trap_user_return();
 }
 
 // 调用user_return()
 // 内核态返回用户态
 void trap_user_return()
 {
+    proc_t *p = myproc();
+    assert(p != NULL && p->tf != NULL, "trap_user_return: no current proc");
+    trapframe_t *tf = p->tf;
 
+    // 返回准备期间关闭中断，避免切换过程中被打断
+    intr_off();
+
+    // 准备下一次从用户态进入内核所需的信息
+    tf->user_to_kern_satp = r_satp();         // 内核页表
+    tf->user_to_kern_sp = p->kstack + PGSIZE; // 进程内核栈顶
+    tf->user_to_kern_trapvector = (uint64)trap_user_handler;
+    tf->user_to_kern_hartid = r_tp();
+
+    // 设置返回U-mode所需的状态与PC
+    uint64 sstatus = r_sstatus();
+    sstatus &= ~SSTATUS_SPP;
+    sstatus |= SSTATUS_SPIE;
+    w_sstatus(sstatus);
+    w_sepc(tf->user_to_kern_epc);
+
+    // 设置用户态trap入口，使用两张页表共有的高地址跳板
+    w_stvec(TRAMPOLINE + ((uint64)user_vector - (uint64)trampoline));
+
+    // 通过高地址跳板返回用户态：user_return(TRAPFRAME, 用户页表SATP)
+    uint64 user_satp = MAKE_SATP(p->pgtbl);
+    uint64 user_ret = TRAMPOLINE + ((uint64)user_return - (uint64)trampoline);
+    ((void (*)(uint64, uint64))user_ret)(TRAPFRAME, user_satp);
 }
