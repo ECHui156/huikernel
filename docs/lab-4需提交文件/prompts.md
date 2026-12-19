@@ -1,6 +1,6 @@
 # Lab4 AI 协作摘要（prompts.md）
 
-- 使用工具：Claude Code（实际模型以会话/服务商记录为准，待核实）
+- 使用工具：Claude Code（实际模型:DeepSeek-V4.1-Flash）
 - 完整使用台账：`docs/ai-usage.md`
 
 ## 1. 梳理前置 Spec 填写方法（2026-12-19）
