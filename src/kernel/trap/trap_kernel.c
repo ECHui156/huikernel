@@ -44,7 +44,7 @@ char *exception_info[16] = {
 // 它是完整的内核态trap处理流程
 extern void kernel_vector();
 
-// scause低4位对应的S-mode中断编号
+// scause去掉最高中断位后的S-mode中断原因码
 #define IRQ_S_SOFTWARE 1 // S-mode软件中断 (M-mode时钟中断转发过来)
 #define IRQ_S_EXTERNAL 9 // S-mode外设中断 (PLIC)
 
@@ -93,10 +93,11 @@ void trap_kernel_handler()
     assert(sstatus & SSTATUS_SPP, "trap_kernel_handler: not from s-mode");
     assert(intr_get() == 0, "trap_kernel_handler: interreput enabled");
 
-    int trap_id = scause & 0xf;
+    // 使用完整原因码，避免截断低4位导致不同异常编号混淆
+    uint64 trap_id = scause & ~(1ULL << 63);
 
     /* 高位bit标识了是中断还是异常 */
-    if (scause & 0x8000000000000000ul) {
+    if (scause & (1ULL << 63)) {
         // 1-中断处理
         switch (trap_id) // 中断产生原因分类
         {
@@ -109,8 +110,11 @@ void trap_kernel_handler()
             break;
 
         default: // 例外处理
-            printf("\nunexpected interrupt: %s\n", interrupt_info[trap_id]);
-            printf("trap_id = %d, sepc = %p, stval = %p\n", trap_id, sepc, stval);
+            if (trap_id < 16)
+                printf("\nunexpected interrupt: %s\n", interrupt_info[trap_id]);
+            else
+                printf("\nunexpected interrupt: unknown cause\n");
+            printf("trap_id = %p, sepc = %p, stval = %p\n", trap_id, sepc, stval);
             panic("trap_kernel_handler");
         }
     } else {
@@ -119,8 +123,11 @@ void trap_kernel_handler()
         {
 
         default: // 例外处理
-            printf("\nunexpected exception: %s\n", exception_info[trap_id]);
-            printf("trap_id = %d, sepc = %p, stval = %p\n", trap_id, sepc, stval);
+            if (trap_id < 16)
+                printf("\nunexpected exception: %s\n", exception_info[trap_id]);
+            else
+                printf("\nunexpected exception: unknown cause\n");
+            printf("trap_id = %p, sepc = %p, stval = %p\n", trap_id, sepc, stval);
             panic("trap_kernel_handler");
         }
     }

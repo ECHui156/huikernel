@@ -37,7 +37,7 @@
 - **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
 - **场景与输入**：用户提示：“先读并理解 README、前置 Spec ，实现D1,D2涉及的TODO并记录在AI使用文档中”。上下文包含 `README.md`、`前置Spec.md`、`src/kernel/trap/trampoline.S`、`src/kernel/proc/type.h`、`src/kernel/mem/type.h` 等。
 - **AI 成果**：
-  - `trap_user_handler`：读取 `scause`，区分中断（最高位为 1）与异常；先保存 `sepc` 到 `tf->user_to_kern_epc`，仅在 U-mode ecall（低位为 8）分支加 4；按 `tf->a7` 分派 `SYS_helloworld` 输出 `proczero: hello world\n`；时钟/UART 中断调用既有的 `timer_interrupt_handler`/`external_interrupt_handler`；将 `stvec` 切换为 `kernel_vector`。
+  - `trap_user_handler`：读取 `scause`，区分中断（最高位为 1）与异常；先保存 `sepc` 到 `tf->user_to_kern_epc`，仅在 U-mode ecall（`scause == 8`）分支加 4；按 `tf->a7` 分派 `SYS_helloworld` 输出 `proczero: hello world\n`；时钟/UART 中断调用既有的 `timer_interrupt_handler`/`external_interrupt_handler`；将 `stvec` 切换为 `kernel_vector`。
   - `trap_user_return`：关闭中断，填写 `user_to_kern_satp/sp/trapvector/hartid`，设置 `sepc`、`sstatus` 与高地址 `stvec`，以 `TRAPFRAME` 和用户页表 SATP 调用高地址 `user_return`。
 - **人工处置**：已采纳；已核对 `kstack` 字段按页起点、栈顶为 `kstack + PGSIZE` 的约定。
 - **验证**：`make target && make target/kernel/trap/trap_user.o` 在 `-Wall -Werror` 下编译通过；D3 完成后已运行官方测试一/二与自主测试，结果见 `AI-20261219-04`、`AI-20261219-05`。

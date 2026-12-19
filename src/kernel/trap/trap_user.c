@@ -13,7 +13,7 @@ extern char kernel_vector[]; // 内核态trap处理流程, 进入内核后应当
 extern char *interrupt_info[16]; // 中断错误信息
 extern char *exception_info[16]; // 异常错误信息
 
-// scause低4位对应的S-mode中断编号
+// scause去掉最高中断位后的S-mode中断原因码
 #define IRQ_S_SOFTWARE 1 // S-mode软件中断 (M-mode时钟中断转发过来)
 #define IRQ_S_EXTERNAL 9 // S-mode外设中断 (PLIC)
 
@@ -40,9 +40,10 @@ void trap_user_handler()
     // 内核处理期间若再次trap，应进入内核trap入口
     w_stvec((uint64)kernel_vector);
 
-    int trap_id = scause & 0xf;
+    // 使用完整原因码，避免截断低4位导致不同异常编号混淆
+    uint64 trap_id = scause & ~(1ULL << 63);
 
-    if (scause & 0x8000000000000000ul) {
+    if (scause & (1ULL << 63)) {
         // 中断：返回后从被打断的指令继续执行，不修改保存的PC
         switch (trap_id) {
         case IRQ_S_SOFTWARE: // S-mode软件中断: 时钟中断
@@ -54,11 +55,14 @@ void trap_user_handler()
             break;
 
         default:
-            printf("\nunexpected interrupt: %s\n", interrupt_info[trap_id]);
-            printf("trap_id = %d, sepc = %p, stval = %p\n", trap_id, sepc, stval);
+            if (trap_id < 16)
+                printf("\nunexpected interrupt: %s\n", interrupt_info[trap_id]);
+            else
+                printf("\nunexpected interrupt: unknown cause\n");
+            printf("trap_id = %p, sepc = %p, stval = %p\n", trap_id, sepc, stval);
             panic("trap_user_handler");
         }
-    } else if (trap_id == 8) {
+    } else if (scause == 8) {
         // U-mode ecall：越过当前的4字节ecall指令
         tf->user_to_kern_epc += 4;
 
@@ -74,8 +78,11 @@ void trap_user_handler()
         }
     } else {
         // 其他异常暂不支持
-        printf("\nunexpected exception: %s\n", exception_info[trap_id]);
-        printf("trap_id = %d, sepc = %p, stval = %p\n", trap_id, sepc, stval);
+        if (trap_id < 16)
+            printf("\nunexpected exception: %s\n", exception_info[trap_id]);
+        else
+            printf("\nunexpected exception: unknown cause\n");
+        printf("trap_id = %p, sepc = %p, stval = %p\n", trap_id, sepc, stval);
         panic("trap_user_handler");
     }
 

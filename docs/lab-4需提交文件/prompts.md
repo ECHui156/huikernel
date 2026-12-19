@@ -11,7 +11,7 @@
 
 ## 2. 填写 `前置Spec.md`（2026-12-19）
 
-- **提示摘要**：填写所有“学生填写”部分，内容精简。
+- **提示摘要**：在指导下，对学生在提示词中完成的“学生填写”部分，进行精简与用语标准化后，填写所有“学生填写”部分，内容精简。
 - **AI 关键输出**：完成 D1–D3 六个填写区域，保留原问题和其他章节；D3 中一处重复拼接文字在后续整理时修正。
 - **采纳与验证**：与框架事实及 `KSTACK(0)`、`TRAPFRAME`、`TRAMPOLINE` 等定义逐项对照。
 
@@ -19,7 +19,7 @@
 
 - **提示摘要**：先读并理解 README、前置 Spec，实现 D1、D2 涉及的 TODO，并记录在 AI 使用文档中。
 - **AI 修改**：`src/kernel/trap/trap_user.c`
-  - `trap_user_handler`：读取 `scause`，先保存 `sepc`；仅 U-mode `ecall`（最高位 0、低位 8）将保存的 PC 加 4 一次；分派 `SYS_helloworld` 输出 `proczero: hello world\n`；时钟/UART 中断调用既有处理函数且不修改 PC；将 `stvec` 切为 `kernel_vector`。
+  - `trap_user_handler`：读取 `scause`，先保存 `sepc`；仅 U-mode `ecall`（`scause == 8`）将保存的 PC 加 4 一次；分派 `SYS_helloworld` 输出 `proczero: hello world\n`；时钟/UART 中断调用既有处理函数且不修改 PC；将 `stvec` 切为 `kernel_vector`。
   - `trap_user_return`：关闭中断，填写下次进入内核的 `tf->user_to_kern_*` 字段，设置 `sstatus`、`sepc` 与高地址 `stvec`，经高地址跳板调用 `user_return(TRAPFRAME, 用户页表 SATP)`。
 - **验证**：`make target/kernel/trap/trap_user.o` 在 `-Wall -Werror` 下编译通过；D3 完成后由官方测试一与用户态中断测试验证。
 
