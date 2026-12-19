@@ -16,7 +16,7 @@
 | --- | --- |
 | 小组/成员 | 惠子谋 |
 | 主要 AI 工具及版本 | Claude Code（模型：DeepSeek-V4.1-Flash） |
-| 使用日期范围 | 2026-12-19 |
+| 使用日期范围 | 2026-12-19 ~ 2026-12-20 |
 | 关联分支 | `lab-4` |
 
 ## 3. 使用记录
@@ -28,6 +28,7 @@
 | 2026-12-19 | 实现 D1、D2 涉及的 TODO | `前置Spec.md` D1/D2；`src/kernel/trap/trap_user.c` | 先读并理解 README、前置 Spec，实现 D1、D2 涉及的 TODO 并记录在 AI 使用文档中 | 在 `trap_user_handler` 中记录 `sepc`、仅对 U-mode ecall 的保存 PC 加 4、分派 `SYS_helloworld` 并接入时钟/UART 中断分支；在 `trap_user_return` 中准备下次进入信息并设置返回状态，经高地址跳板调用 `user_return` | 已采用并提交 | `make target && make target/kernel/trap/trap_user.o` 编译通过（`-Wall -Werror`）；D3 完成后官方测试一、二与自主测试验证通过 |
 | 2026-12-19 | 实现 D3 涉及的 TODO | `前置Spec.md` D3；`src/kernel/proc/proc.c`、`src/kernel/mem/kvm.c` | 实现 D3 涉及的 TODO | 实现 `proc_pgtbl_init`、`proc_make_first`，并在 `kvm_init` 增加 `TRAMPOLINE` 与 `KSTACK(0)` 映射 | 已采用并提交 | `make build` 通过；官方测试一输出两行 `proczero: hello world` 后保持用户循环；官方测试二显示时钟标记与 UART 回显；自主测试输出 5 行 |
 | 2026-12-19 | 完成 Lab4 提交材料与证据 | `docs/lab-4需提交文件/`、`前置Spec.md` | 完成所有还需处理的事项，并按 `Spec提交模板.md` 在 `docs/` 新建提交文件夹 | 修复 D3 重复文字；生成 `prompts.md`、`reflection.md`、`tests/self-test.md` 与三张真实运行截图；整理提交模板清单 | 已核对并补填组员（惠子谋）与模型信息 | 测试一/二与自主测试均在真实 QEMU 输出上捕获并渲染；自主测试使用临时副本连续 5 次系统调用 |
+| 2026-12-20 | 代码审查与 `scause` 原因码修复 | `src/kernel/trap/trap_user.c`、`src/kernel/trap/trap_kernel.c`、两份 `前置Spec.md`、`reflection.md`、`prompts.md` | 用户指出 `scause & 0xf` 会截断异常原因码并要求按完整原因码判断、检查数组下标、同步文档；随后要求修复 `trap_kernel.c` 的同样写法 | 使用 `uint64 trap_id = scause & ~(1ULL << 63)` 获取完整原因码，U-mode ecall 直接判断 `scause == 8`，访问 `interrupt_info`/`exception_info` 前检查 `trap_id < 16`，并同步相关描述 | 已人工审阅并采纳，已提交 `61b1f1d` | `make build` 通过；`timeout 3s make -s run` 输出两行 `proczero: hello world`；已确认 trap 代码无 `scause & 0xf`；测试二未重新运行 |
 
 ## 4. 单次协作详细记录模板
 
@@ -77,6 +78,24 @@
   - 原工作树 `src/user/initcode.c` 与 `TIMER_TEST=0` 保持不变，未保留临时调试输出。
 - **关联**：`docs/lab-4需提交文件/`；`docs/ai-usage.md`；已提交（`2cfcf2b`）。
 
+### AI-20261220-01 · 2026-12-20 · 代码审查与 `scause` 原因码修复
+
+- **版本与范围**：`lab-4`（基于 `61b1f1d` 提交范围）；关联 `trap_user_handler`、`trap_kernel_handler`、`前置Spec.md` D1 与 `reflection.md`；修改 `src/kernel/trap/trap_user.c`、`src/kernel/trap/trap_kernel.c`、两份 `前置Spec.md`、`docs/lab-4需提交文件/reflection.md`、`docs/lab-4需提交文件/prompts.md` 和 `docs/ai-usage.md`。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户进行代码审查，指出 `trap_user.c` 第 43 行 `int trap_id = scause & 0xf;` 只截取低 4 位，而 RISC-V 异常原因码字段不限于 4 位（例如编号 24 截断后也会得到 8）；建议使用 `uint64 trap_id = scause & ~(1ULL << 63);`、U-mode ecall 分支直接判断 `scause == 8`，并检查 16 项 `interrupt_info`/`exception_info` 数组的下标范围，同时同步两份 `前置Spec.md` 和 `reflection.md`。随后用户指出 `trap_kernel.c:96` 存在同样写法并要求一并修复。
+- **人工判断**：人工审查确认该风险成立：`scause` 最高位为 bit 63 的中断标志，其余为原因码字段；截取低 4 位会混淆其他异常编号，完整原因码也可能超出 16 项错误信息数组。人工决定采纳完整原因码与范围检查，并要求把同样问题在 `trap_kernel_handler` 中修复、同步规格说明与反思文档。
+- **AI 成果**：
+  - `src/kernel/trap/trap_user.c`：改为 `uint64 trap_id = scause & ~(1ULL << 63);`；中断判断使用 `scause & (1ULL << 63)`；系统调用分支使用 `else if (scause == 8)`；访问 `interrupt_info[trap_id]`/`exception_info[trap_id]` 前检查 `trap_id < 16`，越界时打印 `unknown cause`；`trap_id` 错误输出改用 `%p` 避免窄化。
+  - `src/kernel/trap/trap_kernel.c`：对 `trap_kernel_handler` 做同样的完整原因码 `uint64 trap_id = scause & ~(1ULL << 63)`、中断位判断及错误信息数组下标范围保护；未改变其现有中断/异常分派结构。
+  - 文档：同步更新 `前置Spec.md` 与 `docs/lab-4需提交文件/前置Spec.md` D1 表述、`docs/lab-4需提交文件/reflection.md` 审查发现与处理记录，以及 `prompts.md`、`docs/ai-usage.md` 相关描述。
+- **人工处理**：人工审阅并采纳建议，确认不改变正常中断/系统调用路径；修改经人工提交为 `61b1f1d`（提交信息包含工具、模型、场景、贡献、人工处理与记录编号）。
+- **验证**：
+  - `make build`：通过（`-Wall -Werror`，无警告）。
+  - `timeout 3s make -s run < /dev/null`：成功启动并输出两行 `proczero: hello world`。
+  - 检查 `src/kernel/trap` 已无 `scause & 0xf` 残留；生成的临时 `src/user/initcode.h` 已清理。
+  - 未重新运行临时开启时钟调试输出的官方测试二（本次只改错误分类/越界保护，正常时钟与 UART 分支逻辑未变）。
+- **关联**：本记录 `AI-20261220-01`；相关实现记录 `AI-20261219-03`、`AI-20261219-04`、`AI-20261219-05`；提交 `61b1f1d`；代码文件 `src/kernel/trap/trap_user.c`、`src/kernel/trap/trap_kernel.c`；文档 `前置Spec.md`、`docs/lab-4需提交文件/前置Spec.md`、`docs/lab-4需提交文件/reflection.md`、`docs/lab-4需提交文件/prompts.md`、`docs/ai-usage.md`。
+
 ### 记录 N：<任务名称>
 
 - **日期**：
@@ -92,6 +111,6 @@
 ## 5. 汇总与反思
 
 - **有效使用 AI 的环节**：梳理前置 Spec 决策、实现 D1–D3 的 TODO、整理提交材料与编写验证文档。
-- **AI 输出中的错误或越界行为**：整理时发现 D3 第 3 条存在重复拼接文字并修正；`trap_user_return` 的 `kstack` 栈顶约定经源码核对确认；未发现篡改测试或预期结果的情况。
+- **AI 输出中的错误或越界行为**：整理时发现 D3 第 3 条存在重复拼接文字并修正；用户代码审查发现 `trap_user.c`/`trap_kernel.c` 使用 `scause & 0xf` 截断原因码，已修正为完整原因码并增加数组下标检查；`trap_user_return` 的 `kstack` 栈顶约定经源码核对确认；未发现篡改测试或预期结果的情况。
 - **Spec 修订记录（如有）**：清理 D3 决策第 3 条重复文字，其余 D1–D3 决策保持不变；`前置Spec.md` 与提交目录副本一致。
 - **后续改进**：提交前及时将记录状态更新为最终结果，并核对组员/模型信息与截图格式要求。
