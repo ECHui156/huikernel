@@ -1,4 +1,5 @@
 #include "mod.h"
+#include "../proc/method.h"
 
 /*-------------------- 工作在M-mode --------------------*/
 
@@ -55,6 +56,8 @@ void timer_update()
     // ticks是多个CPU共享的, 且自增是"读-改-写"操作, 必须加锁
     spinlock_acquire(&sys_timer.lk);
     sys_timer.ticks++;
+    // 每tick唤醒时钟通道等待者, 由等待者在条件锁下重查是否到期
+    proc_wakeup(&sys_timer);
     spinlock_release(&sys_timer.lk);
 }
 
@@ -70,5 +73,15 @@ uint64 timer_get_ticks()
 // 让进程睡眠ntick个时钟周期
 void timer_wait(uint64 ntick)
 {
+    if (ntick == 0)
+        return;
 
+    spinlock_acquire(&sys_timer.lk);
+    uint64 start = sys_timer.ticks;
+    while (sys_timer.ticks - start < ntick)
+    {
+        // 以sys_timer为等待通道, sys_timer.lk为条件锁睡眠
+        proc_sleep(&sys_timer, &sys_timer.lk);
+    }
+    spinlock_release(&sys_timer.lk);
 }

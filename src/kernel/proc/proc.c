@@ -24,6 +24,26 @@ static proc_t *proczero;
 static int global_pid;
 static spinlock_t pid_lk;
 
+// 保护父子关系、wait 扫描和 exit 发布
+static spinlock_t wait_lk;
+
+// 每个CPU的轮转扫描起点, 避免最低槽位长期垄断
+static int sched_next[NCPU];
+
+static void proc_try_wakeup(proc_t *p);
+
+/* 设置进程名称(仅用于debug) */
+static void proc_set_name(proc_t *p, const char *name)
+{
+    int i = 0;
+    while (i < (int)sizeof(p->name) - 1 && name[i] != '\0')
+    {
+        p->name[i] = name[i];
+        i++;
+    }
+    p->name[i] = '\0';
+}
+
 /* 获取一个pid */
 static int alloc_pid()
 {
@@ -38,13 +58,49 @@ static int alloc_pid()
 /* 释放进程锁 + trap_user_return */
 static void proc_return()
 {
+    proc_t *p = myproc();
+    assert(p != NULL, "proc_return: no current proc");
+    assert(spinlock_holding(&p->lk), "proc_return: proc lock not held");
 
+    spinlock_release(&p->lk);
+    trap_user_return();
+
+    panic("proc_return: returned");
 }
 
 /* 进程模块初始化 */
 void proc_init()
 {
+    spinlock_init(&pid_lk, "pid");
+    spinlock_init(&wait_lk, "wait");
+    global_pid = 1;
+    proczero = NULL;
 
+    for (int i = 0; i < NCPU; i++)
+        sched_next[i] = 0;
+
+    for (int i = 0; i < N_PROC; i++)
+    {
+        proc_t *p = &proc_list[i];
+        spinlock_init(&p->lk, "proc");
+
+        p->pid = 0;
+        p->name[0] = '\0';
+        p->state = UNUSED;
+        p->parent = NULL;
+        p->exit_code = 0;
+        p->sleep_space = NULL;
+
+        p->pgtbl = NULL;
+        p->heap_top = 0;
+        p->heap_base = 0;
+        p->ustack_npage = 0;
+        p->mmap = NULL;
+        p->tf = NULL;
+
+        p->kstack = 0;
+        memset(&p->ctx, 0, sizeof(context_t));
+    }
 }
 
 /*
@@ -53,7 +109,40 @@ void proc_init()
 */
 proc_t *proc_alloc()
 {
+    for (int i = 0; i < N_PROC; i++)
+    {
+        proc_t *p = &proc_list[i];
+        spinlock_acquire(&p->lk);
+        if (p->state == UNUSED)
+        {
+            p->pid = alloc_pid();
+            proc_set_name(p, "proc");
+            p->parent = NULL;
+            p->exit_code = 0;
+            p->sleep_space = NULL;
 
+            p->pgtbl = NULL;
+            p->heap_top = 0;
+            p->heap_base = 0;
+            p->ustack_npage = 0;
+            p->mmap = NULL;
+
+            p->tf = (trapframe_t *)pmem_alloc(false);
+            memset(p->tf, 0, PGSIZE);
+
+            // 内核栈按PCB槽位规划, 由kvm_init预先映射
+            p->kstack = KSTACK(i);
+            memset(&p->ctx, 0, sizeof(context_t));
+            p->ctx.ra = (uint64)proc_return;
+            p->ctx.sp = p->kstack + PGSIZE;
+
+            // 状态由调用者在初始化完成后发布为RUNNABLE
+            return p;
+        }
+        spinlock_release(&p->lk);
+    }
+
+    return NULL;
 }
 
 /*
@@ -62,7 +151,40 @@ proc_t *proc_alloc()
 */
 void proc_free(proc_t *p)
 {
+    assert(p != NULL, "proc_free: p is NULL");
+    assert(spinlock_holding(&p->lk), "proc_free: proc lock not held");
+    assert(p->state == ZOMBIE, "proc_free: process is not ZOMBIE");
 
+    if (p->pgtbl != NULL)
+    {
+        // 释放页表、用户物理页(含trapframe)和页表页
+        uvm_destroy_pgtbl(p->pgtbl);
+        p->pgtbl = NULL;
+    }
+    p->tf = NULL;
+
+    mmap_region_t *m = p->mmap;
+    while (m != NULL)
+    {
+        mmap_region_t *next = m->next;
+        mmap_region_free(m);
+        m = next;
+    }
+    p->mmap = NULL;
+
+    p->pid = 0;
+    p->name[0] = '\0';
+    p->parent = NULL;
+    p->exit_code = 0;
+    p->sleep_space = NULL;
+    p->heap_top = 0;
+    p->heap_base = 0;
+    p->ustack_npage = 0;
+    p->kstack = 0;
+    memset(&p->ctx, 0, sizeof(context_t));
+
+    // 最后发布UNUSED，避免其他核提前分配尚未清理完的槽位
+    p->state = UNUSED;
 }
 
 /*
@@ -95,18 +217,16 @@ pgtbl_t proc_pgtbl_init(uint64 trapframe)
                         <--heap_top
     code + data (1 page)
     empty space (1 page) 最低的4096字节 不分配物理页，同时不可访问
-
-    注意: 用用户空间的地址映射需要标记 PTE_U
 */
 void proc_make_first()
 {
-    proczero = &proc_list[0];
-    proczero->pid = 0;
+    proc_t *p = proc_alloc();
+    assert(p != NULL, "proc_make_first: no free proc");
+    proczero = p;
+    proc_set_name(proczero, "proczero");
 
-    // trapframe 物理页与用户页表
-    uint64 trapframe_pa = (uint64)pmem_alloc(false);
-    proczero->tf = (trapframe_t *)trapframe_pa;
-    proczero->pgtbl = proc_pgtbl_init(trapframe_pa);
+    // trapframe物理页由proc_alloc申请, 这里建立用户页表
+    proczero->pgtbl = proc_pgtbl_init((uint64)proczero->tf);
 
     // 用户栈：TRAPFRAME 下方一页，栈向低地址增长
     uint64 ustack_pa = (uint64)pmem_alloc(false);
@@ -128,14 +248,28 @@ void proc_make_first()
     proczero->tf->user_to_kern_epc = USER_BASE;
     proczero->tf->sp = TRAPFRAME;
 
-    // 内核栈与首次切换入口
-    proczero->kstack = KSTACK(0);
-    proczero->ctx.sp = proczero->kstack + PGSIZE;
-    proczero->ctx.ra = (uint64)trap_user_return;
+    // 所有必要资源就绪后发布, 由调度器首次经proc_return切入用户态
+    proczero->state = RUNNABLE;
+    spinlock_release(&proczero->lk);
+}
 
-    // 让当前CPU知道正在服务 proczero，然后切换到其内核执行流
-    mycpu()->proc = proczero;
-    swtch(&mycpu()->ctx, &proczero->ctx);
+/* 深拷贝父进程的mmap区域描述链表 */
+static mmap_region_t *proc_copy_mmap(mmap_region_t *src)
+{
+    mmap_region_t *head = NULL;
+    mmap_region_t **tail = &head;
+
+    for (mmap_region_t *cur = src; cur != NULL; cur = cur->next)
+    {
+        mmap_region_t *node = mmap_region_alloc();
+        node->begin = cur->begin;
+        node->npages = cur->npages;
+        node->next = NULL;
+        *tail = node;
+        tail = &node->next;
+    }
+
+    return head;
 }
 
 /*
@@ -144,7 +278,34 @@ void proc_make_first()
 */
 int proc_fork()
 {
+    proc_t *parent = myproc();
+    assert(parent != NULL, "proc_fork: no current proc");
 
+    proc_t *child = proc_alloc();
+    if (child == NULL)
+        return -1;
+
+    proc_set_name(child, parent->name);
+    child->parent = parent;
+
+    // 建立独立用户页表并复制父进程用户地址空间
+    child->pgtbl = proc_pgtbl_init((uint64)child->tf);
+    uvm_copy_pgtbl(parent->pgtbl, child->pgtbl,
+                   parent->heap_top, parent->ustack_npage, parent->mmap);
+
+    child->heap_top = parent->heap_top;
+    child->heap_base = parent->heap_base;
+    child->ustack_npage = parent->ustack_npage;
+    child->mmap = proc_copy_mmap(parent->mmap);
+
+    // 继承用户现场, 修改子进程的fork返回值为0
+    memmove(child->tf, parent->tf, sizeof(trapframe_t));
+    child->tf->a0 = 0;
+
+    child->state = RUNNABLE;
+    int pid = child->pid;
+    spinlock_release(&child->lk);
+    return pid;
 }
 
 /*
@@ -153,7 +314,17 @@ int proc_fork()
 */
 void proc_yield()
 {
+    proc_t *p = myproc();
+    if (p == NULL)
+        return;
 
+    spinlock_acquire(&p->lk);
+    if (p->state == RUNNING)
+    {
+        p->state = RUNNABLE;
+        proc_sched();
+    }
+    spinlock_release(&p->lk);
 }
 
 /*
@@ -162,7 +333,32 @@ void proc_yield()
 */
 static void proc_reparent(proc_t *parent)
 {
+    assert(parent != NULL, "proc_reparent: parent is NULL");
+    assert(spinlock_holding(&wait_lk), "proc_reparent: wait_lk not held");
 
+    bool wake_proczero = false;
+    for (int i = 0; i < N_PROC; i++)
+    {
+        proc_t *c = &proc_list[i];
+        if (c == parent)
+            continue;
+
+        spinlock_acquire(&c->lk);
+        if (c->parent == parent)
+        {
+            c->parent = proczero;
+            if (c->state == ZOMBIE)
+                wake_proczero = true;
+        }
+        spinlock_release(&c->lk);
+    }
+
+    if (wake_proczero)
+    {
+        spinlock_acquire(&proczero->lk);
+        proc_try_wakeup(proczero);
+        spinlock_release(&proczero->lk);
+    }
 }
 
 /*
@@ -172,7 +368,14 @@ static void proc_reparent(proc_t *parent)
 */
 static void proc_try_wakeup(proc_t *p)
 {
+    assert(p != NULL, "proc_try_wakeup: p is NULL");
+    assert(spinlock_holding(&p->lk), "proc_try_wakeup: p->lk not held");
 
+    if (p->state == SLEEPING && p->sleep_space == p)
+    {
+        p->sleep_space = NULL;
+        p->state = RUNNABLE;
+    }
 }
 
 /*
@@ -181,7 +384,33 @@ static void proc_try_wakeup(proc_t *p)
 */
 void proc_exit(int exit_code)
 {
+    proc_t *p = myproc();
+    assert(p != NULL, "proc_exit: no current proc");
+    assert(p != proczero, "proc_exit: proczero cannot exit");
 
+    // 与wait/reparent保持一致的锁顺序: wait_lk -> p->lk -> 目标进程锁
+    spinlock_acquire(&wait_lk);
+    spinlock_acquire(&p->lk);
+    assert(p->state == RUNNING, "proc_exit: process is not RUNNING");
+
+    p->exit_code = exit_code;
+    p->state = ZOMBIE;
+
+    proc_reparent(p);
+
+    proc_t *parent = p->parent;
+    if (parent != NULL)
+    {
+        assert(parent != p, "proc_exit: self parent");
+        spinlock_acquire(&parent->lk);
+        proc_try_wakeup(parent);
+        spinlock_release(&parent->lk);
+    }
+
+    // 切出时只保留当前进程锁
+    spinlock_release(&wait_lk);
+    proc_sched();
+    panic("proc_exit: returned");
 }
 
 /*
@@ -192,7 +421,52 @@ void proc_exit(int exit_code)
 */
 int proc_wait(uint64 user_addr)
 {
+    proc_t *p = myproc();
+    assert(p != NULL, "proc_wait: no current proc");
 
+    spinlock_acquire(&wait_lk);
+    for (;;)
+    {
+        bool have_child = false;
+
+        for (int i = 0; i < N_PROC; i++)
+        {
+            proc_t *c = &proc_list[i];
+            if (c == p)
+                continue;
+
+            spinlock_acquire(&c->lk);
+            if (c->parent == p)
+            {
+                have_child = true;
+                if (c->state == ZOMBIE)
+                {
+                    int pid = c->pid;
+                    int exit_code = c->exit_code;
+
+                    // wait(0)表示忽略退出状态, 不能写零地址
+                    if (user_addr != 0)
+                        uvm_copyout(p->pgtbl, user_addr,
+                                    (uint64)&exit_code, (uint32)sizeof(exit_code));
+
+                    proc_free(c);
+                    spinlock_release(&c->lk);
+                    spinlock_release(&wait_lk);
+                    return pid;
+                }
+            }
+            spinlock_release(&c->lk);
+        }
+
+        if (!have_child)
+        {
+            spinlock_release(&wait_lk);
+            return -1;
+        }
+
+        // proc_sleep 释放wait_lk并阻塞, 返回前重新获取wait_lk
+        proc_sleep(p, &wait_lk);
+    }
 }
 
 /*
@@ -201,7 +475,24 @@ int proc_wait(uint64 user_addr)
 */
 void proc_sleep(void *sleep_space, spinlock_t *lock)
 {
+    proc_t *p = myproc();
+    assert(p != NULL, "proc_sleep: no current proc");
+    assert(lock != NULL && spinlock_holding(lock), "proc_sleep: lock not held");
 
+    // 先取得进程锁, 再登记等待对象/状态并交接条件锁
+    spinlock_acquire(&p->lk);
+    assert(p->state == RUNNING, "proc_sleep: process is not RUNNING");
+    p->sleep_space = sleep_space;
+    p->state = SLEEPING;
+    spinlock_release(lock);
+
+    // 切出时只持当前进程锁
+    proc_sched();
+
+    // 恢复运行时持进程锁, 清理通道后重新获取原条件锁
+    p->sleep_space = NULL;
+    spinlock_release(&p->lk);
+    spinlock_acquire(lock);
 }
 
 /*
@@ -210,7 +501,17 @@ void proc_sleep(void *sleep_space, spinlock_t *lock)
 */
 void proc_wakeup(void *sleep_space)
 {
-
+    for (int i = 0; i < N_PROC; i++)
+    {
+        proc_t *p = &proc_list[i];
+        spinlock_acquire(&p->lk);
+        if (p->state == SLEEPING && p->sleep_space == sleep_space)
+        {
+            p->sleep_space = NULL;
+            p->state = RUNNABLE;
+        }
+        spinlock_release(&p->lk);
+    }
 }
 
 /*
@@ -219,7 +520,13 @@ void proc_wakeup(void *sleep_space)
 */
 void proc_sched()
 {
+    proc_t *p = myproc();
+    assert(p != NULL, "proc_sched: no current proc");
+    assert(p->state != RUNNING, "proc_sched: process is still RUNNING");
+    assert(spinlock_holding(&p->lk), "proc_sched: proc lock not held");
+    assert(mycpu()->noff == 1, "proc_sched: holding extra spinlocks");
 
+    swtch(&p->ctx, &mycpu()->ctx);
 }
 
 /*
@@ -228,5 +535,31 @@ void proc_sched()
 */
 void proc_scheduler()
 {
+    int cpuid = mycpuid();
+    for (;;)
+    {
+        // 调度器空闲扫描时允许中断, 以便接收时钟并唤醒/抢占
+        intr_on();
 
+        int start = sched_next[cpuid];
+        for (int n = 0; n < N_PROC; n++)
+        {
+            int i = (start + n) % N_PROC;
+            proc_t *p = &proc_list[i];
+            spinlock_acquire(&p->lk);
+            if (p->state == RUNNABLE)
+            {
+                p->state = RUNNING;
+                sched_next[cpuid] = (i + 1) % N_PROC;
+                mycpu()->proc = p;
+                swtch(&mycpu()->ctx, &p->ctx);
+
+                // 进程通过proc_sched切回时仍持有p->lk, 在此完成交接
+                mycpu()->proc = NULL;
+                spinlock_release(&p->lk);
+                break;
+            }
+            spinlock_release(&p->lk);
+        }
+    }
 }

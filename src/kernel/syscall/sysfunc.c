@@ -1,13 +1,6 @@
 #include "mod.h"
 #include "../proc/method.h"
 
-static void brk_debug(proc_t *p, const char *event, uint64 heap_top)
-{
-    printf("%s event: ret_heap_top = %p\n", event, heap_top);
-    vm_print(p->pgtbl);
-    printf("\n");
-}
-
 /*
     用户堆空间伸缩
     uint64 new_heap_top (如果是0, 代表查询当前堆顶位置)
@@ -20,20 +13,14 @@ uint64 sys_brk()
     arg_uint64(0, &new_heap_top);
 
     if (new_heap_top == 0)
-    {
-        brk_debug(p, "look", p->heap_top);
         return p->heap_top;
-    }
 
     if (new_heap_top < p->heap_base || new_heap_top > MMAP_BEGIN)
         return (uint64)-1;
 
     uint64 old_heap_top = p->heap_top;
     if (new_heap_top == old_heap_top)
-    {
-        brk_debug(p, "equal", old_heap_top);
         return old_heap_top;
-    }
 
     if (new_heap_top > old_heap_top)
     {
@@ -44,7 +31,6 @@ uint64 sys_brk()
         if (ret == (uint64)-1)
             return (uint64)-1;
         p->heap_top = ret;
-        brk_debug(p, "grow", ret);
         return ret;
     }
     else
@@ -56,16 +42,8 @@ uint64 sys_brk()
         if (ret == (uint64)-1)
             return (uint64)-1;
         p->heap_top = ret;
-        brk_debug(p, "ungrow", ret);
         return ret;
     }
-}
-
-static void mmap_debug(proc_t *p)
-{
-    uvm_show_mmaplist(p->mmap);
-    vm_print(p->pgtbl);
-    printf("\n");
 }
 
 /*
@@ -105,9 +83,7 @@ uint64 sys_mmap()
         }
     }
 
-    uint64 ret = uvm_mmap(start, len / PGSIZE, PTE_R | PTE_W);
-    mmap_debug(p);
-    return ret;
+    return uvm_mmap(start, len / PGSIZE, PTE_R | PTE_W);
 }
 
 /*
@@ -144,7 +120,6 @@ uint64 sys_munmap()
         return (uint64)-1;
 
     uvm_munmap(start, len / PGSIZE);
-    mmap_debug(p);
     return 0;
 }
 
@@ -155,7 +130,16 @@ uint64 sys_munmap()
 */
 uint64 sys_print_str()
 {
+    proc_t *p = myproc();
+    uint64 addr;
+    char buf[STR_MAXLEN + 1];
 
+    arg_uint64(0, &addr);
+    memset(buf, 0, (uint32)sizeof(buf));
+    uvm_copyin_str(p->pgtbl, (uint64)buf, addr, STR_MAXLEN);
+    buf[STR_MAXLEN] = '\0';
+    printf("%s", buf);
+    return 0;
 }
 
 /*
@@ -165,7 +149,10 @@ uint64 sys_print_str()
 */
 uint64 sys_print_int()
 {
-
+    uint32 num;
+    arg_uint32(0, &num);
+    printf("num = %d\n", (int)num);
+    return 0;
 }
 
 /*
@@ -174,7 +161,8 @@ uint64 sys_print_int()
 */
 uint64 sys_fork()
 {
-
+    int pid = proc_fork();
+    return (uint64)pid;
 }
 
 /*
@@ -183,7 +171,10 @@ uint64 sys_fork()
 */
 uint64 sys_wait()
 {
-
+    uint64 addr;
+    arg_uint64(0, &addr);
+    int pid = proc_wait(addr);
+    return (uint64)pid;
 }
 
 /*
@@ -193,17 +184,23 @@ uint64 sys_wait()
 */
 uint64 sys_exit()
 {
-
+    uint32 exit_code;
+    arg_uint32(0, &exit_code);
+    proc_exit((int)exit_code);
+    return 0;
 }
 
 /*
     让进程睡眠一段时间
-    uint32 ntick (1个tick大约0.1秒)
+    uint64 ntick (1个tick大约0.1秒)
     成功返回0
 */
 uint64 sys_sleep()
 {
-
+    uint64 ntick;
+    arg_uint64(0, &ntick);
+    timer_wait(ntick);
+    return 0;
 }
 
 /*
@@ -211,5 +208,5 @@ uint64 sys_sleep()
 */
 uint64 sys_getpid()
 {
-
+    return (uint64)myproc()->pid;
 }

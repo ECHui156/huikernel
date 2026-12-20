@@ -121,9 +121,12 @@ void kvm_init()
     // 跳板页高地址别名，与用户页表映射到同一物理页
     vm_mappages(kernel_pgtbl, TRAMPOLINE, (uint64)trampoline, PGSIZE, PTE_R | PTE_X);
 
-    // 首进程内核栈(KSTACK(0))
-    uint64 kstack_pa = (uint64)pmem_alloc(true);
-    vm_mappages(kernel_pgtbl, KSTACK(0), kstack_pa, PGSIZE, PTE_R | PTE_W);
+    // 为每个PCB槽位预先建立独立的内核栈映射
+    for (int i = 0; i < N_PROC; i++)
+    {
+        uint64 kstack_pa = (uint64)pmem_alloc(true);
+        vm_mappages(kernel_pgtbl, KSTACK(i), kstack_pa, PGSIZE, PTE_R | PTE_W);
+    }
 }
 
 // 每个CPU都需要调用, 从不使用页表切换到使用内核页表

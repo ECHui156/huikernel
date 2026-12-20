@@ -36,6 +36,8 @@
 | 2026-12-20 | 核对并合并教师 Lab6 骨架与本地 Lab1–5 成果 | `lab-6` 全部教师改动文件；`src/kernel/proc/proc.c`、`src/kernel/proc/type.h`、`src/kernel/main.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/trap/timer.c` 等 | 对教师 lab6 分支覆盖后的 44 个新增/修改文件做分类，按类别恢复本地实现或精确合并 Lab6 增量并记录 | 通过 `other/lab5..other/lab6` 与 `HEAD..工作区` 对比区分骨架回退和真实增量；恢复 18 个被旧骨架覆盖的本地文件；手工合并 5 个文件，保留本地 `brk/mmap/munmap`、`proc_pgtbl_init/proc_make_first`、`heap_base`、`uvm_mmap` 返回 `uint64` 等实现并接入 Lab6 新接口与 TODO 骨架；保留教师 Lab6 文档、参考图、测试程序、`sleeplock.c` 与系统调用新编号 | 待人工审查；未提交 | 类别 1 文件与 HEAD 完全一致；关键契约 grep 核对通过；临时副本放宽 TODO 骨架告警后 `make build` 成功；默认 `make build` 因未实现的 Lab6 TODO 空函数触发 `-Werror=return-type` 阻塞，尚未运行 QEMU |
 | 2026-12-21 | 调整 Lab6 `main.c` 初始化顺序 | `src/kernel/main.c`、`docs/ai-usage.md` | 用户指出当前 `main.c` 将 trap 初始化置于 mmap/进程初始化之前，与教师仓库顺序不同，询问是否需要调整 | 判断需调整为教师 Lab6 顺序：`mmap_init()` → `proc_init()` → `proc_make_first()` → `trap_kernel_init()` → `trap_kernel_inithart()`；避免在进程/PCB 未初始化前由 `intr_on()` 打开中断后进入调度路径；保留的 Lab5 `proc_make_first` 仍含 `swtch`，待 Lab6 TODO 改写 | 按用户要求调整并记录；未提交 | `grep` 核对顺序与教师一致；临时副本以 `-Wno-error` 执行 `make build` 成功；默认构建仍受未实现 TODO 空函数阻塞；尚未运行 QEMU |
 | 2026-12-21 | 审查 Lab6 前置 Spec D1–D3 六处学生填写 | `前置Spec.md`、`docs/ai-usage.md` | 检查用户对 `前置Spec.md` D1、D2、D3 六处“学生填写”区域的回答，并记录本次对话 | 对照 Lab6 前置 Spec 问题、README 与接口约定逐项核对：七条状态转换、fork/exit/wait、sleep/wakeup 与丢失唤醒均整体正确；提出补充 `proc_try_wakeup`/`timer_update` 触发来源、KSTACK 映射理由、明确进程锁交接措辞、增强调度日志验证与修正 D2 表格格式等建议 | 待用户决定是否采纳建议；未修改 `前置Spec.md` | 确认学生改动仅涉及六处填写区；审查为文档核对，未运行测试 |
+| 2026-12-21 | 实现 Lab6 第一、二阶段进程管理与调度 | `src/kernel/proc/proc.c`、`src/kernel/mem/kvm.c`、`src/kernel/trap/trap_kernel.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md` | 根据 README、前置 Spec 等实现第一阶段的首进程、独立内核栈、调度器及抢占逻辑，以及第二阶段的 fork、exit、wait、sleep/wakeup 和资源回收 | 实现 `proc_init/alloc/free/return/make_first/fork/exit/wait/reparent/sleep/wakeup/yield/sched/scheduler`；`kvm_init` 预映射 `N_PROC` 个独立内核栈；时钟中断触发 `proc_yield` 并恢复内核 trap 的 `sepc/sstatus`；实现 `sys_print_str/sys_print_int/sys_getpid/sys_fork/sys_wait/sys_exit`，保留 Lab5 堆/mmap 校验并移除调试输出；调度器改用每 CPU 轮转扫描起点修复低槽位独占问题 | 已实现并验证，等待人工审查；第三阶段 `timer_wait/sys_sleep/sleeplock` 保持未实现 | 临时副本 `make build` 通过；官方测试 1 输出 `proczero: hello world!`；测试 2 输出计数 1/2/4；测试 3 与参考输出一致（child/MAP/HEAP/STACK、parent、num=2、good boy、end）；自测 wait(0)、内存隔离、无子进程返回 -1 及 reparent 回收均 PASS |
+| 2026-12-21 | 实现 Lab6 第三阶段时钟等待、睡眠锁与 sys_sleep | `src/kernel/trap/timer.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md` | 根据 README、前置 Spec 等实现第三阶段的时钟等待、睡眠锁及相关系统调用 | 实现 `timer_wait`（以 `sys_timer` 为通道、`sys_timer.lk` 为条件锁按 tick 差等待并在每次唤醒后重查）、`timer_update` 每 tick 调用 `proc_wakeup(&sys_timer)`，`sys_sleep` 按 `uint64` 提取参数调用 `timer_wait`；实现 `sleeplock_init/holding/acquire/release`（内部自旋锁、`proc_sleep` 阻塞与释放后 `proc_wakeup` 唤醒、循环重查） | 已实现并验证，等待人工审查；未提交 | `make build` 通过；官方测试 4 输出顺序 `Ready to sleep!` → `Ready to exit!` → `Child exit!`，临时记录 sleep 前后 tick 差为 30；回归测试 2 计数 1/2/4、测试 3 与参考输出一致；临时内核测试两进程竞争同一 `sleeplock` 显示持有段不重叠、互斥 PASS |
 
 ## 4. 单次协作详细记录模板
 
@@ -239,6 +241,56 @@
 - **人工处置**：待用户决定是否采纳上述文字补充与格式建议；本轮未修改 `前置Spec.md`，未执行 Git 暂存或提交。
 - **验证**：`git diff --cached -- 前置Spec.md` 核对用户改动仅涉及 D1–D3 六个学生填写区域；未运行构建或测试，本次为前置 Spec 文档审查。
 - **关联**：本记录 `AI-20261221-02`；相关记录 `AI-20261221-01`、`AI-20261220-06`；分支 `lab-6`；文件 `前置Spec.md`、`docs/ai-usage.md`；提交尚未创建。
+
+### AI-20261221-03 · 2026-12-21 · 实现 Lab6 第一、二阶段进程管理与调度
+
+- **版本与范围**：`lab-6` 分支，起点 `a097d0e`；按 `README.md`、`前置Spec.md`、`Lab6-新手辅助资料.docx` 实现第一阶段（首进程、独立内核栈、分配/首次入口、调度与时钟抢占）和第二阶段（fork、exit、wait、reparent、资源回收、sleep/wakeup 及对应系统调用）；未实现第三阶段的 `timer_wait`、`sys_sleep` 与睡眠锁完整逻辑。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户提示：“根据README、前置 Spec 等等相关文件，实现第一阶段的首进程、独立内核栈、调度器及抢占逻辑，实现第二阶段的 fork、exit、wait、sleep/wakeup 和资源回收。”
+- **人工判断与依据**：
+  - `proc_alloc` 必须返回带锁的 UNUSED PCB，`ctx.ra` 指向 `proc_return`、`ctx.sp = KSTACK(i)+PGSIZE`；新进程首次由调度器切入后由 `proc_return` 释放进程锁并调用 `trap_user_return`，不能在 `proc_make_first` 中直接 `swtch`。
+  - 进程状态由 `p->lk` 保护；`wait_lk` 按统一锁序 `wait_lk -> p->lk -> 子/父进程锁` 保护父子关系、wait 扫描、exit 发布和 reparent，避免父子互等；`proc_sleep` 完成条件锁与进程锁交接，切出时仅持当前进程锁。
+  - `proc_wait` 用 `wait_lk` 作为条件锁、以父进程 PCB 地址作为 sleep_space；子进程处于 SLEEPING 时不回收，ZOMBIE 先保存 pid/exit_code 再 `proc_free`，`wait(0)` 跳过用户写回，无子进程返回 -1。
+  - 内核态时钟路径可能在 `trap_kernel_handler` 中跨越调度，返回前必须恢复进入时保存的 `sepc/sstatus`；仅 `myproc()!=NULL && state==RUNNING` 时在时钟处理完成后调用 `proc_yield`，CPU0 更新 ticks，各核清除自身 SSIP。
+  - 调度器初次实现时按固定从槽位 0 扫描，导致已让出的低槽位进程反复被选中而新 fork 子进程得不到执行；改为每 CPU 记录 `sched_next[cpuid]` 轮转起点后修复。
+- **AI 成果**：
+  - `src/kernel/proc/proc.c`：实现 `proc_init`（初始化 pid/wait 锁、PCB 锁和调度游标）、`proc_alloc`（查找 UNUSED 槽位、分配 pid 与 trapframe 物理页、设置内核对栈与首次入口，返回带锁）、`proc_free`（销毁页表和 mmap 节点、清理字段并最后置 UNUSED）、`proc_return`、`proc_make_first`（经 `proc_alloc` 创建 PID 1 的 `proczero`）、`proc_fork`（独立复制页表/trapframe/heap 与 ustack 信息、深拷贝 mmap 链表、子进程 a0=0）、`proc_yield`、`proc_reparent`、`proc_try_wakeup`、`proc_exit`、`proc_wait`、`proc_sleep`、`proc_wakeup`、`proc_sched`、`proc_scheduler`。
+  - `src/kernel/mem/kvm.c`：`kvm_init` 为 `N_PROC` 个 PCB 槽位分别申请并映射独立 `KSTACK(i)` 页，避免上下文覆盖，且不在进程回收时重复释放。
+  - `src/kernel/trap/trap_kernel.c`：时钟中断清除 SSIP 后调用 `proc_yield()` 实现抢占；`trap_kernel_handler` 在中断处理/可能调度结束后恢复进入时的 `sepc/sstatus`。
+  - `src/kernel/syscall/sysfunc.c`：实现 `sys_print_str`、`sys_print_int`（`num = %d`）、`sys_getpid`、`sys_fork`、`sys_wait`、`sys_exit`；保留 Lab5 的 `sys_brk/sys_mmap/sys_munmap` 校验与映射逻辑，移除临时调试输出以匹配 Lab6 预期结果；`sys_sleep` 暂留返回 -1。
+  - `src/kernel/lock/sleeplock.c`：仅为通过默认 `-Wall -Werror` 补充 `sleeplock_holding` 返回 false，`sleeplock_init/acquire/release` 留待第三阶段实现。
+- **人工处置**：已按 README 接口和前置 Spec D1–D3 实现并完成自测，等待人工审查；第三阶段 `timer_wait/sys_sleep/sleeplock` 不在本轮完成范围内。
+- **验证**：
+  - 在基于当前工作树的临时副本中执行 `make build`（`-Wall -Werror`）成功，无警告。
+  - 官方测试 1：输出 `proczero: hello world!`，PID1 用户程序经调度、getpid、print_str 与返回路径正常运行。
+  - 官方测试 2：`level-1` 1 次、`level-2` 2 次、`level-3` 4 次；初测仅得 `level-3` 2 次，定位为调度器每次从槽位 0 扫描造成低槽位进程重复选中，改为每 CPU 轮转游标后通过。
+  - 官方测试 3：实际输出与 `picture/test-3.png` 顺序一致（`--------test begin--------`、child/MAP/HEAP/STACK、parent、`num = 2`、`good boy!`、`--------test end----------`）。
+  - 自测：`wait(0)` 回收子进程并返回 pid、子进程改写用户变量不影响父进程、回收后再次 wait 返回 -1，三项均 PASS；父进程先退出、子进程过继给 `proczero` 后由 `proczero` 回收的自测输出 `reap_A: PASS`、`reap_B_reparented: PASS`。
+  - 未运行官方测试 4：`sys_sleep/timer_wait/sleeplock` 属第三阶段，当前仍为空实现/占位。
+- **关联**：本记录 `AI-20261221-03`；相关记录 `AI-20261221-02`、`AI-20261221-01`、`AI-20261220-06`；分支 `lab-6`；文件 `src/kernel/proc/proc.c`、`src/kernel/mem/kvm.c`、`src/kernel/trap/trap_kernel.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md`；提交尚未创建。
+
+### AI-20261221-04 · 2026-12-21 · 实现 Lab6 第三阶段时钟等待、睡眠锁与 sys_sleep
+
+- **版本与范围**：`lab-6` 分支，基于 `a097d0e` 及第一、二阶段未提交改动；按 `README.md`、`前置Spec.md` 实现第三阶段的 `timer_wait/timer_update` 时钟等待、`sys_sleep` 与 `sleeplock` 睡眠锁。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户提示：“根据README、前置 Spec 等等相关文件，实现第三阶段的时钟等待、睡眠锁及相关系统调用。”
+- **人工判断与依据**：
+  - `timer_wait(ntick)` 的 `ntick` 是相对 tick 数而非绝对截止值；在条件锁 `sys_timer.lk` 下记录起始 `sys_timer.ticks`，通过 `proc_sleep(&sys_timer, &sys_timer.lk)` 睡眠；每次被唤醒后重查 `sys_timer.ticks - start >= ntick`，未满足继续睡眠，避免丢失唤醒和提前返回。
+  - `timer_update()` 在加锁更新 ticks 后调用 `proc_wakeup(&sys_timer)`，等待者回到条件锁下重新检查；仅 CPU0 更新 ticks 的既有约束保持不变。
+  - `sys_sleep` 使用 `arg_uint64` 提取参数，与 README/`timer_wait` 的 `uint64 ntick` 声明保持一致；旧注释中的 `uint32` 不改变实际接口。
+  - `sleeplock_t.lock` 内部自旋锁只保护 `locked/pid` 短临界区；竞争失败时调用 `proc_sleep(lk, &lk->lock)` 交接内部锁并阻塞，醒来循环重查；释放时在内部锁下清状态、释放内部锁后 `proc_wakeup(lk)` 唤醒等待者；持有者按 `lk->pid == current pid` 判断。
+- **AI 成果**：
+  - `src/kernel/trap/timer.c`：增加 `proc/method.h` 引用；`timer_update()`（54 行）在更新 ticks 后调用 `proc_wakeup(&sys_timer)`；实现 `timer_wait(uint64 ntick)`（74 行），在 `sys_timer.lk` 下记录起点并循环 `proc_sleep` 重查。
+  - `src/kernel/syscall/sysfunc.c:198`：实现 `sys_sleep()`，提取 `uint64 ntick` 并调用 `timer_wait(ntick)`，成功返回 0。
+  - `src/kernel/lock/sleeplock.c`：实现 `sleeplock_init`（5 行）、`sleeplock_holding`（14 行）、`sleeplock_acquire`（21 行，循环阻塞/重查后记录持有者 PID）与 `sleeplock_release`（38 行，清除持有状态并唤醒等待者）。
+  - `docs/ai-usage.md`：追加本记录并更新汇总表。
+- **人工处置**：已实现并验证，等待人工审查；本轮未执行 Git 暂存或提交；第一、二阶段改动仍在工作区。
+- **验证**：
+  - 基于当前工作树的临时副本执行 `make build`（`-Wall -Werror`）成功，无警告。
+  - 官方测试 4：输出 `Ready to sleep!` → `Ready to exit!` → `Child exit!`，顺序符合 README；临时在 `sys_sleep` 前后打印 `timer_get_ticks()` 差值，实际 `sleep tick diff = 30`。
+  - 回归测试 2：`level-1=1`、`level-2=2`、`level-3=4`；回归测试 3：输出与 `picture/test-3.png` 一致（child/MAP/HEAP/STACK、parent、`num = 2`、`good boy!`、`end`）。
+  - 临时内核自测（仅临时副本中增加测试系统调用，未改动仓库）：两个进程竞争同一 `sleeplock` 并各持有 10 tick，实际输出 `testlock enter pid=1` → `testlock leave pid=1` → `testlock enter pid=2` → `testlock leave pid=2` → `lock_test_done`，无交叉持有，互斥 PASS；临时修改已随临时副本清理。
+- **关联**：本记录 `AI-20261221-04`；相关记录 `AI-20261221-03`、`AI-20261221-02`；分支 `lab-6`；文件 `src/kernel/trap/timer.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md`；提交尚未创建。
 
 ### 记录 N：<任务名称>
 
