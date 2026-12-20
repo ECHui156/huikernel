@@ -16,6 +16,8 @@ int mycpuid(void)
 
 proc_t *myproc(void)
 {
-    int hartid = r_tp();
-    return cpus[hartid].proc;
+    push_off();
+    proc_t *p = mycpu()->proc;
+    pop_off();
+    return p;
 }

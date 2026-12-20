@@ -38,6 +38,7 @@
 | 2026-12-21 | 审查 Lab6 前置 Spec D1–D3 六处学生填写 | `前置Spec.md`、`docs/ai-usage.md` | 检查用户对 `前置Spec.md` D1、D2、D3 六处“学生填写”区域的回答，并记录本次对话 | 对照 Lab6 前置 Spec 问题、README 与接口约定逐项核对：七条状态转换、fork/exit/wait、sleep/wakeup 与丢失唤醒均整体正确；提出补充 `proc_try_wakeup`/`timer_update` 触发来源、KSTACK 映射理由、明确进程锁交接措辞、增强调度日志验证与修正 D2 表格格式等建议 | 待用户决定是否采纳建议；未修改 `前置Spec.md` | 确认学生改动仅涉及六处填写区；审查为文档核对，未运行测试 |
 | 2026-12-21 | 实现 Lab6 第一、二阶段进程管理与调度 | `src/kernel/proc/proc.c`、`src/kernel/mem/kvm.c`、`src/kernel/trap/trap_kernel.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md` | 根据 README、前置 Spec 等实现第一阶段的首进程、独立内核栈、调度器及抢占逻辑，以及第二阶段的 fork、exit、wait、sleep/wakeup 和资源回收 | 实现 `proc_init/alloc/free/return/make_first/fork/exit/wait/reparent/sleep/wakeup/yield/sched/scheduler`；`kvm_init` 预映射 `N_PROC` 个独立内核栈；时钟中断触发 `proc_yield` 并恢复内核 trap 的 `sepc/sstatus`；实现 `sys_print_str/sys_print_int/sys_getpid/sys_fork/sys_wait/sys_exit`，保留 Lab5 堆/mmap 校验并移除调试输出；调度器改用每 CPU 轮转扫描起点修复低槽位独占问题 | 已实现并验证，等待人工审查；第三阶段 `timer_wait/sys_sleep/sleeplock` 保持未实现 | 临时副本 `make build` 通过；官方测试 1 输出 `proczero: hello world!`；测试 2 输出计数 1/2/4；测试 3 与参考输出一致（child/MAP/HEAP/STACK、parent、num=2、good boy、end）；自测 wait(0)、内存隔离、无子进程返回 -1 及 reparent 回收均 PASS |
 | 2026-12-21 | 实现 Lab6 第三阶段时钟等待、睡眠锁与 sys_sleep | `src/kernel/trap/timer.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md` | 根据 README、前置 Spec 等实现第三阶段的时钟等待、睡眠锁及相关系统调用 | 实现 `timer_wait`（以 `sys_timer` 为通道、`sys_timer.lk` 为条件锁按 tick 差等待并在每次唤醒后重查）、`timer_update` 每 tick 调用 `proc_wakeup(&sys_timer)`，`sys_sleep` 按 `uint64` 提取参数调用 `timer_wait`；实现 `sleeplock_init/holding/acquire/release`（内部自旋锁、`proc_sleep` 阻塞与释放后 `proc_wakeup` 唤醒、循环重查） | 已实现并验证，等待人工审查；未提交 | `make build` 通过；官方测试 4 输出顺序 `Ready to sleep!` → `Ready to exit!` → `Child exit!`，临时记录 sleep 前后 tick 差为 30；回归测试 2 计数 1/2/4、测试 3 与参考输出一致；临时内核测试两进程竞争同一 `sleeplock` 显示持有段不重叠、互斥 PASS |
+| 2026-12-21 | 修复 Lab6 四项代码审查问题：中断 origin、myproc、fork 锁序、睡眠锁读取 | `src/kernel/proc/proc.c`、`src/kernel/lib/cpu.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md` | 阅读 CLAUDE.md、Lab6 README/前置Spec、教师串讲第 16–18 页及源码，检查并修复 proc_sched origin、myproc 中断保护、proc_fork wait_lk、sleeplock_holding 内部锁四处问题 | 在 `proc_sched` 增加中断关闭断言并保存/恢复 `origin`（swtch 后用当前 `mycpu()`）；`myproc` 用 `push_off/pop_off` 包住 `mycpu()->proc` 读取；`proc_fork` 统一先取 `wait_lk`、失败释放、成功先释放子锁再释放 wait_lk；`sleeplock_holding` 用内部自旋锁保护读取 | 已修复并验证，等待人工审查；未提交 | `make clean && make build` 无警告；官方测试 1–4 通过；SIE 对比由基线 sleep/wait/yield 的 0→1 修复为 0→0，sleep ticks=30；进程表满/100轮 fork-exit-wait/reparent/睡眠锁互斥及内核时钟抢占专项 PASS |
 
 ## 4. 单次协作详细记录模板
 
@@ -291,6 +292,33 @@
   - 回归测试 2：`level-1=1`、`level-2=2`、`level-3=4`；回归测试 3：输出与 `picture/test-3.png` 一致（child/MAP/HEAP/STACK、parent、`num = 2`、`good boy!`、`end`）。
   - 临时内核自测（仅临时副本中增加测试系统调用，未改动仓库）：两个进程竞争同一 `sleeplock` 并各持有 10 tick，实际输出 `testlock enter pid=1` → `testlock leave pid=1` → `testlock enter pid=2` → `testlock leave pid=2` → `lock_test_done`，无交叉持有，互斥 PASS；临时修改已随临时副本清理。
 - **关联**：本记录 `AI-20261221-04`；相关记录 `AI-20261221-03`、`AI-20261221-02`；分支 `lab-6`；文件 `src/kernel/trap/timer.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md`；提交尚未创建。
+
+### AI-20261221-05 · 2026-12-21 · 修复 Lab6 四项代码审查问题
+
+- **版本与范围**：`lab-6` 分支，审查基准提交 `bdae08c`；依据 `CLAUDE.md`、Lab6 `README.md`、`前置Spec.md`、教师仓库 `master` 分支 `lab-ppt/Lab4-Lab6串讲.pdf` 第 16–18 页及当前源码，修复 `proc_sched`、`myproc`、`proc_fork`、`sleeplock_holding` 四处问题；仅修改 `src/kernel/proc/proc.c`、`src/kernel/lib/cpu.c`、`src/kernel/lock/sleeplock.c` 及本台账。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户提示：“请阅读当前仓库的 CLAUDE.md、相关工作流文件、Lab6 的 README.md、前置Spec.md 及相关源码，在充分理解现有实现后，修复以下四处代码审查发现的问题。”并列出：`proc_sched` 未保存恢复 `origin`、`myproc` 未关闭中断、`proc_fork` 未统一使用 `wait_lk`、`sleeplock_holding` 缺少内部自旋锁保护。
+- **独立审查结论与依据**：四处问题在基准 `bdae08c` 上均仍然存在。
+  - `proc_sched` 切出时直接 `swtch`，恢复后调度器重新获取进程锁会改写 `mycpu()->origin`；调用者随后释放进程锁时 `pop_off` 会依据被覆盖的 `origin` 错误执行 `intr_on()`，导致进入系统调用前的 `SIE=0` 变为 `1`。教师串讲第 16 页也明确要求保存并在恢复后用当前 CPU 的 `mycpu()` 写回 `origin`。
+  - `myproc` 直接按 hartid 读取 `cpus[hartid].proc`，若中途发生抢占/迁移可能读到另一 CPU 的 PCB；教师串讲第 17 页示例使用 `push_off()`/`pop_off()` 保护读取。
+  - `proc_fork` 建立父子关系时只持有子进程锁，而 `proc_exit`、`proc_wait`、`proc_reparent` 已使用 `wait_lk`，锁保护范围不一致；教师串讲第 18 页要求 `wait_lk` 位于所有进程锁之前，并在 fork 中统一持有。
+  - `sleeplock_holding` 未使用 `lk->lock` 就对 `locked/pid` 做一致性判断，存在并发读写风险；当前源码无其他调用方持有内部锁，不会造成重复加锁。
+- **AI 成果**：
+  - `src/kernel/proc/proc.c`：
+    - `proc_fork` 在 `proc_alloc()` 之前获取 `wait_lk`；`proc_alloc()` 失败时释放 `wait_lk` 后返回 -1；成功后持 `wait_lk` 与子进程锁完成页表/mmap/trapframe/边界复制，发布 `RUNNABLE` 前记录子 PID，先释放 `child->lk` 再释放 `wait_lk`，保持统一锁序 `wait_lk -> 子进程锁`。
+    - `proc_sched` 保留原有全部断言，增加 `assert(intr_get() == 0, ...)`；局部变量保存 `saved_origin = mycpu()->origin`，在 `swtch` 返回后重新调用 `mycpu()` 写回 `mycpu()->origin = saved_origin`，不额外调用 `intr_on()`/`intr_off()`。
+  - `src/kernel/lib/cpu.c`：`myproc` 改为 `push_off(); proc_t *p = mycpu()->proc; pop_off(); return p;`，保留现场中断状态并支持嵌套关中断；`mycpu/mycpuid` 未修改。
+  - `src/kernel/lock/sleeplock.c`：`sleeplock_holding` 使用 `spinlock_acquire(&lk->lock)`/`spinlock_release(&lk->lock)` 保护 `locked` 和 `pid` 的一致性读取；`p == NULL` 时仍返回 `false`。
+  - `docs/ai-usage.md`：追加本记录并更新汇总表。
+- **人工处置**：已按用户要求完成最小修复并执行验证，等待人工审查；未执行 `git add`、`git commit`、`git push`，未修改 `前置Spec.md`、测试、Makefile、链接脚本或编译参数。
+- **验证**：
+  - 编译：在当前仓库执行 `make clean` 后执行 `make build`（因 `.gdbinit` 受跟踪，先备份并在构建后原样恢复），退出码 0，无 warning/error，链接成功。
+  - 官方测试 1–4 均在临时副本中按 README 原样运行通过：测试 1 输出 `proczero: hello world!`；测试 2 计数 `level-1=1, level-2=2, level-3=4`；测试 3 输出 child/MAP/HEAP/STACK、parent、`num = 2`、`good boy!`、`end`；测试 4 输出 `Ready to sleep!` → `Ready to exit!` → `Child exit!`。
+  - 中断状态专项（在临时副本插入观测代码，基线 `bdae08c` 与修复版使用相同观测）：基线输出 `proc_sched: noff=1 intr=0`、`SIE sys_sleep: before=0 after=1; sleep ticks=30`、`SIE sys_wait: before=0 after=1`、`SIE proc_yield: before=0 after=1`（多次）；修复版输出 `proc_sched: noff=1 intr=0`、`SIE sys_sleep: before=0 after=0; sleep ticks=30`、`SIE sys_wait: before=0 after=0`、`SIE proc_yield: before=0 after=0`。
+  - 内核态抢占专项（临时增加测试系统调用并开启中断执行 5 tick 内核循环）：观测到 `kernel_timer_interrupt pid=1`、`kernel_timer_interrupt pid=2`，两个进程返回 `kpreempt pid=1/2 SIE_after=0`，`kpreempt parent/child: PASS`；临时在 `trap_kernel_handler` 返回前断言 `intr_get() == 0` 未触发。
+  - 生命周期与锁专项（临时副本，默认测试入口未改）：`lifecycle_table_100: PASS`（无子进程 wait=-1、31 个子进程占满进程表后 fork=-1、全部回收后继续 fork、100 轮 fork/exit/wait）；`reparent_live_zombie: PASS`（父退出时存活子进程与已 ZOMBIE 子进程均交由 `proczero` 回收）；`sleeplock` 双进程测试输出 request/enter/leave 且无交叉持有，`lock request ... holding=0`、`lock enter ... holding=1`、`lock leave ... holding_before_release=1`、`lock after_release ... holding=0`，互斥 PASS。
+  - 所有临时副本及临时测试代码已清理，仓库只保留三处源码修复与 `docs/ai-usage.md` 记录。
+- **关联**：本记录 `AI-20261221-05`；相关记录 `AI-20261221-04`、`AI-20261221-03`；分支 `lab-6`；文件 `src/kernel/proc/proc.c`、`src/kernel/lib/cpu.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md`；提交尚未创建。
 
 ### 记录 N：<任务名称>
 

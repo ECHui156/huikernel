@@ -14,7 +14,12 @@ void sleeplock_init(sleeplock_t *lk, char *name)
 bool sleeplock_holding(sleeplock_t *lk)
 {
     proc_t *p = myproc();
-    return p != NULL && lk->locked && lk->pid == p->pid;
+
+    spinlock_acquire(&lk->lock);
+    bool held = p != NULL && lk->locked && lk->pid == p->pid;
+    spinlock_release(&lk->lock);
+
+    return held;
 }
 
 // 当前进程尝试获取睡眠锁, 失败进入睡眠状态

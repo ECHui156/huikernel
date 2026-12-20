@@ -281,9 +281,14 @@ int proc_fork()
     proc_t *parent = myproc();
     assert(parent != NULL, "proc_fork: no current proc");
 
+    // 统一锁序: wait_lk 在子进程锁之前
+    spinlock_acquire(&wait_lk);
     proc_t *child = proc_alloc();
     if (child == NULL)
+    {
+        spinlock_release(&wait_lk);
         return -1;
+    }
 
     proc_set_name(child, parent->name);
     child->parent = parent;
@@ -305,6 +310,7 @@ int proc_fork()
     child->state = RUNNABLE;
     int pid = child->pid;
     spinlock_release(&child->lk);
+    spinlock_release(&wait_lk);
     return pid;
 }
 
@@ -525,8 +531,12 @@ void proc_sched()
     assert(p->state != RUNNING, "proc_sched: process is still RUNNING");
     assert(spinlock_holding(&p->lk), "proc_sched: proc lock not held");
     assert(mycpu()->noff == 1, "proc_sched: holding extra spinlocks");
+    assert(intr_get() == 0, "proc_sched: interrupts enabled");
 
+    // 跨核切换后需要用当前CPU的mycpu()恢复切出前的中断状态来源
+    int saved_origin = mycpu()->origin;
     swtch(&p->ctx, &mycpu()->ctx);
+    mycpu()->origin = saved_origin;
 }
 
 /*
