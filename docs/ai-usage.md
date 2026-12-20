@@ -39,6 +39,7 @@
 | 2026-12-21 | 实现 Lab6 第一、二阶段进程管理与调度 | `src/kernel/proc/proc.c`、`src/kernel/mem/kvm.c`、`src/kernel/trap/trap_kernel.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md` | 根据 README、前置 Spec 等实现第一阶段的首进程、独立内核栈、调度器及抢占逻辑，以及第二阶段的 fork、exit、wait、sleep/wakeup 和资源回收 | 实现 `proc_init/alloc/free/return/make_first/fork/exit/wait/reparent/sleep/wakeup/yield/sched/scheduler`；`kvm_init` 预映射 `N_PROC` 个独立内核栈；时钟中断触发 `proc_yield` 并恢复内核 trap 的 `sepc/sstatus`；实现 `sys_print_str/sys_print_int/sys_getpid/sys_fork/sys_wait/sys_exit`，保留 Lab5 堆/mmap 校验并移除调试输出；调度器改用每 CPU 轮转扫描起点修复低槽位独占问题 | 已实现并验证，等待人工审查；第三阶段 `timer_wait/sys_sleep/sleeplock` 保持未实现 | 临时副本 `make build` 通过；官方测试 1 输出 `proczero: hello world!`；测试 2 输出计数 1/2/4；测试 3 与参考输出一致（child/MAP/HEAP/STACK、parent、num=2、good boy、end）；自测 wait(0)、内存隔离、无子进程返回 -1 及 reparent 回收均 PASS |
 | 2026-12-21 | 实现 Lab6 第三阶段时钟等待、睡眠锁与 sys_sleep | `src/kernel/trap/timer.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md` | 根据 README、前置 Spec 等实现第三阶段的时钟等待、睡眠锁及相关系统调用 | 实现 `timer_wait`（以 `sys_timer` 为通道、`sys_timer.lk` 为条件锁按 tick 差等待并在每次唤醒后重查）、`timer_update` 每 tick 调用 `proc_wakeup(&sys_timer)`，`sys_sleep` 按 `uint64` 提取参数调用 `timer_wait`；实现 `sleeplock_init/holding/acquire/release`（内部自旋锁、`proc_sleep` 阻塞与释放后 `proc_wakeup` 唤醒、循环重查） | 已实现并验证，等待人工审查；未提交 | `make build` 通过；官方测试 4 输出顺序 `Ready to sleep!` → `Ready to exit!` → `Child exit!`，临时记录 sleep 前后 tick 差为 30；回归测试 2 计数 1/2/4、测试 3 与参考输出一致；临时内核测试两进程竞争同一 `sleeplock` 显示持有段不重叠、互斥 PASS |
 | 2026-12-21 | 修复 Lab6 四项代码审查问题：中断 origin、myproc、fork 锁序、睡眠锁读取 | `src/kernel/proc/proc.c`、`src/kernel/lib/cpu.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md` | 阅读 CLAUDE.md、Lab6 README/前置Spec、教师串讲第 16–18 页及源码，检查并修复 proc_sched origin、myproc 中断保护、proc_fork wait_lk、sleeplock_holding 内部锁四处问题 | 在 `proc_sched` 增加中断关闭断言并保存/恢复 `origin`（swtch 后用当前 `mycpu()`）；`myproc` 用 `push_off/pop_off` 包住 `mycpu()->proc` 读取；`proc_fork` 统一先取 `wait_lk`、失败释放、成功先释放子锁再释放 wait_lk；`sleeplock_holding` 用内部自旋锁保护读取 | 已修复并验证，等待人工审查；未提交 | `make clean && make build` 无警告；官方测试 1–4 通过；SIE 对比由基线 sleep/wait/yield 的 0→1 修复为 0→0，sleep ticks=30；进程表满/100轮 fork-exit-wait/reparent/睡眠锁互斥及内核时钟抢占专项 PASS |
+| 2026-12-21 | 整理 Lab6 提交材料、真实运行截图与实验报告 | `docs/lab-6需提交文件/`、`docs/lab-6.md`、`docs/ai-usage.md` | 阅读规范、Lab6 README/前置Spec/提交模板与 Lab5 提交材料，生成四组官方测试、自主测试截图、prompts/reflection/self-test 与实验报告并核实台账提交状态 | 创建提交目录并原样复制前置Spec；编写 prompts、reflection、self-test 与提交模板；在临时副本用 8e7232a 真实运行四组官方测试与 31 子进程进程表满载/回收复用自测，按 Lab5 风格将真实 QEMU 输出渲染为 5 张截图；撰写 docs/lab-6.md；更新 Lab6 历史记录的提交 SHA | 待人工审查；未修改源码，未执行 git add/commit/push | `cmp` 确认前置Spec副本一致；官方测试 1–4 与自测输出全部符合预期；5 张 PNG 存在且格式正确；报告图片链接全部有效；`git diff --check` 退出 0；源文件无差异 |
 
 ## 4. 单次协作详细记录模板
 
@@ -210,7 +211,7 @@
   - 直接执行默认 `make build`（`-Wall -Werror`）退出码 2，首个错误为 `src/kernel/lock/sleeplock.c` 的 `sleeplock_holding` 非 void 函数无返回值（`-Werror=return-type`），属于 Lab6 尚未实现的 TODO 骨架所致，非合并造成的语法/链接冲突。
   - 未运行 QEMU：Lab6 新增函数仍为空实现，运行时测试应留待 Lab6 TODO 实现阶段。
   - `git diff --check` 对教师 CRLF 文件报告行尾空格（来自原仓库 CRLF 风格），未发现本轮合并引入的额外空白问题。
-- **关联**：本记录 `AI-20261220-06`；相关记录 `AI-20261220-02`～`AI-20261220-05`；分支 `lab-6`；文件列表见本记录及分类报告；文档 `docs/ai-usage.md`；提交尚未创建。
+- **关联**：本记录 `AI-20261220-06`；相关记录 `AI-20261220-02`～`AI-20261220-05`；分支 `lab-6`；文件列表见本记录及分类报告；文档 `docs/ai-usage.md`；已提交：8f89725（lab-6: 合入教师 Lab6 骨架并保留本地 Lab1-5 实现）。
 
 ### AI-20261221-01 · 2026-12-21 · 调整 Lab6 `main.c` 初始化顺序
 
@@ -223,7 +224,7 @@
 - **验证**：
   - `grep` 核对 `src/kernel/main.c` 中初始化顺序为 `mmap_init()`（25 行）、`proc_init()`（28 行）、`proc_make_first()`（29 行）、`trap_kernel_init()`（32 行）、`trap_kernel_inithart()`（33 行），与教师 Lab6 `main.c` 顺序一致。
   - 在基于当前工作树的临时副本中以 `-Wno-error` 执行 `make build` 成功，生成内核 ELF；默认 `make build` 仍因 Lab6 TODO 空函数触发 `-Werror=return-type` 阻塞；未运行 QEMU。
-- **关联**：本记录 `AI-20261221-01`；相关记录 `AI-20261220-06`；分支 `lab-6`；文件 `src/kernel/main.c`、`docs/ai-usage.md`；提交尚未创建。
+- **关联**：本记录 `AI-20261221-01`；相关记录 `AI-20261220-06`；分支 `lab-6`；文件 `src/kernel/main.c`、`docs/ai-usage.md`；已提交：e893729（lab-6: 调整 main.c 初始化顺序以匹配 Lab6 流程）。
 
 ### AI-20261221-02 · 2026-12-21 · 审查 Lab6 前置 Spec D1–D3 六处学生填写
 
@@ -241,7 +242,7 @@
   - 追加本记录到 `docs/ai-usage.md`，并更新汇总表。
 - **人工处置**：待用户决定是否采纳上述文字补充与格式建议；本轮未修改 `前置Spec.md`，未执行 Git 暂存或提交。
 - **验证**：`git diff --cached -- 前置Spec.md` 核对用户改动仅涉及 D1–D3 六个学生填写区域；未运行构建或测试，本次为前置 Spec 文档审查。
-- **关联**：本记录 `AI-20261221-02`；相关记录 `AI-20261221-01`、`AI-20261220-06`；分支 `lab-6`；文件 `前置Spec.md`、`docs/ai-usage.md`；提交尚未创建。
+- **关联**：本记录 `AI-20261221-02`；相关记录 `AI-20261221-01`、`AI-20261220-06`；分支 `lab-6`；文件 `前置Spec.md`、`docs/ai-usage.md`；已提交：a097d0e（lab-6: 完成前置Spec D1-D3 填写并记录审查）。
 
 ### AI-20261221-03 · 2026-12-21 · 实现 Lab6 第一、二阶段进程管理与调度
 
@@ -268,7 +269,7 @@
   - 官方测试 3：实际输出与 `picture/test-3.png` 顺序一致（`--------test begin--------`、child/MAP/HEAP/STACK、parent、`num = 2`、`good boy!`、`--------test end----------`）。
   - 自测：`wait(0)` 回收子进程并返回 pid、子进程改写用户变量不影响父进程、回收后再次 wait 返回 -1，三项均 PASS；父进程先退出、子进程过继给 `proczero` 后由 `proczero` 回收的自测输出 `reap_A: PASS`、`reap_B_reparented: PASS`。
   - 未运行官方测试 4：`sys_sleep/timer_wait/sleeplock` 属第三阶段，当前仍为空实现/占位。
-- **关联**：本记录 `AI-20261221-03`；相关记录 `AI-20261221-02`、`AI-20261221-01`、`AI-20261220-06`；分支 `lab-6`；文件 `src/kernel/proc/proc.c`、`src/kernel/mem/kvm.c`、`src/kernel/trap/trap_kernel.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md`；提交尚未创建。
+- **关联**：本记录 `AI-20261221-03`；相关记录 `AI-20261221-02`、`AI-20261221-01`、`AI-20261220-06`；分支 `lab-6`；文件 `src/kernel/proc/proc.c`、`src/kernel/mem/kvm.c`、`src/kernel/trap/trap_kernel.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md`；已提交：bdae08c（lab-6: 实现进程调度、生命周期与时钟睡眠锁）。
 
 ### AI-20261221-04 · 2026-12-21 · 实现 Lab6 第三阶段时钟等待、睡眠锁与 sys_sleep
 
@@ -291,7 +292,7 @@
   - 官方测试 4：输出 `Ready to sleep!` → `Ready to exit!` → `Child exit!`，顺序符合 README；临时在 `sys_sleep` 前后打印 `timer_get_ticks()` 差值，实际 `sleep tick diff = 30`。
   - 回归测试 2：`level-1=1`、`level-2=2`、`level-3=4`；回归测试 3：输出与 `picture/test-3.png` 一致（child/MAP/HEAP/STACK、parent、`num = 2`、`good boy!`、`end`）。
   - 临时内核自测（仅临时副本中增加测试系统调用，未改动仓库）：两个进程竞争同一 `sleeplock` 并各持有 10 tick，实际输出 `testlock enter pid=1` → `testlock leave pid=1` → `testlock enter pid=2` → `testlock leave pid=2` → `lock_test_done`，无交叉持有，互斥 PASS；临时修改已随临时副本清理。
-- **关联**：本记录 `AI-20261221-04`；相关记录 `AI-20261221-03`、`AI-20261221-02`；分支 `lab-6`；文件 `src/kernel/trap/timer.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md`；提交尚未创建。
+- **关联**：本记录 `AI-20261221-04`；相关记录 `AI-20261221-03`、`AI-20261221-02`；分支 `lab-6`；文件 `src/kernel/trap/timer.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md`；已提交：bdae08c（lab-6: 实现进程调度、生命周期与时钟睡眠锁）。
 
 ### AI-20261221-05 · 2026-12-21 · 修复 Lab6 四项代码审查问题
 
@@ -318,7 +319,33 @@
   - 内核态抢占专项（临时增加测试系统调用并开启中断执行 5 tick 内核循环）：观测到 `kernel_timer_interrupt pid=1`、`kernel_timer_interrupt pid=2`，两个进程返回 `kpreempt pid=1/2 SIE_after=0`，`kpreempt parent/child: PASS`；临时在 `trap_kernel_handler` 返回前断言 `intr_get() == 0` 未触发。
   - 生命周期与锁专项（临时副本，默认测试入口未改）：`lifecycle_table_100: PASS`（无子进程 wait=-1、31 个子进程占满进程表后 fork=-1、全部回收后继续 fork、100 轮 fork/exit/wait）；`reparent_live_zombie: PASS`（父退出时存活子进程与已 ZOMBIE 子进程均交由 `proczero` 回收）；`sleeplock` 双进程测试输出 request/enter/leave 且无交叉持有，`lock request ... holding=0`、`lock enter ... holding=1`、`lock leave ... holding_before_release=1`、`lock after_release ... holding=0`，互斥 PASS。
   - 所有临时副本及临时测试代码已清理，仓库只保留三处源码修复与 `docs/ai-usage.md` 记录。
-- **关联**：本记录 `AI-20261221-05`；相关记录 `AI-20261221-04`、`AI-20261221-03`；分支 `lab-6`；文件 `src/kernel/proc/proc.c`、`src/kernel/lib/cpu.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md`；提交尚未创建。
+- **关联**：本记录 `AI-20261221-05`；相关记录 `AI-20261221-04`、`AI-20261221-03`；分支 `lab-6`；文件 `src/kernel/proc/proc.c`、`src/kernel/lib/cpu.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md`；已提交：8e7232a（lab-6: 修复调度中断状态与进程锁同步问题）。
+
+### AI-20261221-06 · 2026-12-21 · 整理 Lab6 提交材料、真实运行截图与实验报告
+
+- **版本与范围**：`lab-6` 分支，起点 `8e7232a`；仅新增 `docs/lab-6需提交文件/`、`docs/lab-6.md` 并更新 `docs/ai-usage.md`，不修改 `src/`、根目录 `前置Spec.md`、README、提交模板、构建脚本及教学材料。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求阅读 `CLAUDE.md`、Lab6 `README.md`、`前置Spec.md`、`Spec提交模板.md`、`Spec-Coding说明.md` 与 Lab5/Lab4 提交材料，完成 Lab6 提交材料、真实测试截图、自主测试、反思与 `docs/lab-6.md` 实验报告，并按要求更新 AI 使用台账；禁止修改源码、禁止 git 暂存/提交/推送。
+- **人工判断与依据**：
+  - 以当前根目录已完成的 `前置Spec.md` 和 `Spec提交模板.md` 为准；按 Lab5 组织方式保留 `Spec提交模板.md` 勾选清单，组员信息沿用 Lab5 提交模板中的“惠子谋 / D1,D2,D3”，不另行编造。
+  - 所有测试均在独立临时副本中替换 `src/user/initcode.c` 后执行；测试 4 按 README 要求在临时副本的 `sys_sleep` 中增加 `timer_get_ticks()` 差值输出，正式源码不保留该调试代码。
+  - 截图内容全部来自本次在 `8e7232a` 上的真实 QEMU 输出，按 Lab5 已有的终端面板配色、字体和标题格式渲染为 PNG，未使用教师参考图片。
+- **AI 成果**：
+  - 创建 `docs/lab-6需提交文件/`，复制根目录 `前置Spec.md` 并通过 `cmp -s` 确认字节一致；补充完成的 `Spec提交模板.md`。
+  - 编写 `prompts.md`：依据 `AI-20261221-03`、`AI-20261221-04`、`AI-20261221-05` 整理三次真实关键协作（第一、二阶段实现；第三阶段时钟等待与睡眠锁；代码审查四处修复），包含任务目标、Spec 决策、提示摘要、AI 方案、人工判断、采纳修改与验证结果。
+  - 编写 `reflection.md`：以 `bdae08c → 8e7232a` 的 `proc_sched` `origin` 未保存/恢复问题为主线，说明 `push_off/pop_off/noff/origin` 关系、`swtch` 后重新调用 `mycpu()` 的原因、修复前后 SIE 对照与反思，并简要提及 `myproc`、`proc_fork` 与 `sleeplock_holding` 修复。
+  - 编写 `tests/self-test.md` 与生成 `tests/self-test.png`：测试进程表占满后的 `fork` 返回 `-1`、释放 `wait_lk`、回收 31 个 ZOMBIE 子进程、PCB 复用与 100 轮 `fork/exit/wait`。
+  - 在临时副本真实编译运行四组官方测试与自主测试，生成 `tests/official-test-1.png`～`official-test-4.png`、`tests/self-test.png` 共 5 张 PNG；输出分别符合 README 预期，且测试 4 输出 `sleep tick diff = 30`。
+  - 编写 `docs/lab-6.md`：按前序实验报告风格覆盖实验目标、实验内容、实验原理、PCB/状态机与内核栈、设计与实现、关键代码分析、官方测试、自主测试、问题与解决、实验总结，图片使用相对路径引用本次截图。
+  - 更新此前 Lab6 记录的提交状态：`AI-20261220-06 → 8f89725`、`AI-20261221-01 → e893729`、`AI-20261221-02 → a097d0e`、`AI-20261221-03/04 → bdae08c`、`AI-20261221-05 → 8e7232a`。
+- **人工处置**：待人工审查；本轮未执行 `git add`、`git commit`、`git push`，未修改任何源码或教学/提交模板文件。
+- **验证**：
+  - `cmp -s 前置Spec.md docs/lab-6需提交文件/前置Spec.md` 通过，文件完全一致（184 行）。
+  - 官方测试 1：`proczero: hello world!`；测试 2：`level-1=1 / level-2=2 / level-3=4`；测试 3：MMAP/HEAP/STACK、`num = 2`、`good boy!`、测试结束标记完整；测试 4：`Ready to sleep!` → `sleep tick diff = 30` → `Ready to exit!` → `Child exit!`。
+  - 自主测试：`wait_no_child`、`create_31_children`（`num = 31`）、`fork_when_full`、`wait_reap_children`（`num = 31`）、`wait_after_reap`、`fork_after_reap`、`repeat_100_cycles` 全部 `PASS`，最终 `self-test: ALL PASS`。
+  - 5 张 PNG 均为 640 像素宽 RGB PNG；`docs/lab-6.md` 中 5 个相对图片链接全部存在；提交目录文件齐全。
+  - `git status --short` 仅显示 `docs/ai-usage.md` 修改及 `docs/lab-6.md`、`docs/lab-6需提交文件/` 新增；`git diff --check` 退出 0，无源文件差异；临时测试副本已清理。
+- **关联**：本记录 `AI-20261221-06`；相关记录 `AI-20261221-05`、`AI-20261221-04`、`AI-20261221-03`；分支 `lab-6`；目录 `docs/lab-6需提交文件/`；文档 `docs/lab-6需提交文件/prompts.md`、`reflection.md`、`tests/self-test.md`、`docs/lab-6.md`、`docs/ai-usage.md`；提交尚未创建。
 
 ### 记录 N：<任务名称>
 
