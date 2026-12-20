@@ -35,6 +35,7 @@
 | 2026-12-20 | 撰写 Lab5 实验报告 | `docs/lab-5.md` | 沿用 docs/lab-1.md～docs/lab-4.md 的报告惯例，补写 docs/lab-5.md | 参照前序报告章节结构，整理 Lab5 实验目标、实现内容（D1/D2/D3）、官方测试 1–4 实际输出、页表复制/销毁自拟测试与边界自测结果及实验总结 | 待人工审查与提交 | 内容基于已实际运行的测试输出与当前代码实现，未虚构测试结果 |
 | 2026-12-20 | 核对并合并教师 Lab6 骨架与本地 Lab1–5 成果 | `lab-6` 全部教师改动文件；`src/kernel/proc/proc.c`、`src/kernel/proc/type.h`、`src/kernel/main.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/trap/timer.c` 等 | 对教师 lab6 分支覆盖后的 44 个新增/修改文件做分类，按类别恢复本地实现或精确合并 Lab6 增量并记录 | 通过 `other/lab5..other/lab6` 与 `HEAD..工作区` 对比区分骨架回退和真实增量；恢复 18 个被旧骨架覆盖的本地文件；手工合并 5 个文件，保留本地 `brk/mmap/munmap`、`proc_pgtbl_init/proc_make_first`、`heap_base`、`uvm_mmap` 返回 `uint64` 等实现并接入 Lab6 新接口与 TODO 骨架；保留教师 Lab6 文档、参考图、测试程序、`sleeplock.c` 与系统调用新编号 | 待人工审查；未提交 | 类别 1 文件与 HEAD 完全一致；关键契约 grep 核对通过；临时副本放宽 TODO 骨架告警后 `make build` 成功；默认 `make build` 因未实现的 Lab6 TODO 空函数触发 `-Werror=return-type` 阻塞，尚未运行 QEMU |
 | 2026-12-21 | 调整 Lab6 `main.c` 初始化顺序 | `src/kernel/main.c`、`docs/ai-usage.md` | 用户指出当前 `main.c` 将 trap 初始化置于 mmap/进程初始化之前，与教师仓库顺序不同，询问是否需要调整 | 判断需调整为教师 Lab6 顺序：`mmap_init()` → `proc_init()` → `proc_make_first()` → `trap_kernel_init()` → `trap_kernel_inithart()`；避免在进程/PCB 未初始化前由 `intr_on()` 打开中断后进入调度路径；保留的 Lab5 `proc_make_first` 仍含 `swtch`，待 Lab6 TODO 改写 | 按用户要求调整并记录；未提交 | `grep` 核对顺序与教师一致；临时副本以 `-Wno-error` 执行 `make build` 成功；默认构建仍受未实现 TODO 空函数阻塞；尚未运行 QEMU |
+| 2026-12-21 | 审查 Lab6 前置 Spec D1–D3 六处学生填写 | `前置Spec.md`、`docs/ai-usage.md` | 检查用户对 `前置Spec.md` D1、D2、D3 六处“学生填写”区域的回答，并记录本次对话 | 对照 Lab6 前置 Spec 问题、README 与接口约定逐项核对：七条状态转换、fork/exit/wait、sleep/wakeup 与丢失唤醒均整体正确；提出补充 `proc_try_wakeup`/`timer_update` 触发来源、KSTACK 映射理由、明确进程锁交接措辞、增强调度日志验证与修正 D2 表格格式等建议 | 待用户决定是否采纳建议；未修改 `前置Spec.md` | 确认学生改动仅涉及六处填写区；审查为文档核对，未运行测试 |
 
 ## 4. 单次协作详细记录模板
 
@@ -220,6 +221,24 @@
   - `grep` 核对 `src/kernel/main.c` 中初始化顺序为 `mmap_init()`（25 行）、`proc_init()`（28 行）、`proc_make_first()`（29 行）、`trap_kernel_init()`（32 行）、`trap_kernel_inithart()`（33 行），与教师 Lab6 `main.c` 顺序一致。
   - 在基于当前工作树的临时副本中以 `-Wno-error` 执行 `make build` 成功，生成内核 ELF；默认 `make build` 仍因 Lab6 TODO 空函数触发 `-Werror=return-type` 阻塞；未运行 QEMU。
 - **关联**：本记录 `AI-20261221-01`；相关记录 `AI-20261220-06`；分支 `lab-6`；文件 `src/kernel/main.c`、`docs/ai-usage.md`；提交尚未创建。
+
+### AI-20261221-02 · 2026-12-21 · 审查 Lab6 前置 Spec D1–D3 六处学生填写
+
+- **版本与范围**：`lab-6` 分支，起点 `e893729`；审查用户已修改并暂存的 `前置Spec.md` 中 D1、D2、D3 六个“学生填写”区域；仅将审查结论与本次对话记录追加到 `docs/ai-usage.md`，未修改 `前置Spec.md`，不涉及代码实现。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户提示：“检查我对前置Spec.md 中 D1、D2、D3 的六处学生填写区域的回答，并将本次对话记录在ai-usage.md”。
+- **人工判断与依据**：对照 `前置Spec.md` 第 3 节 D1–D3 问题、第 2 节接口约定及 `README.md` 中进程状态、fork/exit/wait、sleep/wakeup、睡眠锁与时钟说明逐项审查。总体判断：六处回答内容完整、方向正确，覆盖全部七条状态转换、三种 wait 情况、ZOMBIE 保留与子进程过继、sleep_space 对象、三步丢失唤醒时序和持锁重查原则，没有需要推翻的实质错误。
+- **AI 成果**：
+  - D1 决策：七条转换、触发函数、禁止调度 ZOMBIE 及 KSTACK 独立理由均正确；建议将 SLEEPING→RUNNABLE 的触发来源补充为 `proc_wakeup`（wait 路径由 `proc_try_wakeup` 触发，时钟通道由 `timer_update` 触发），并可说明 `kvm_init` 预映射 `N_PROC` 个栈及 `ctx.sp = KSTACK(i)+PGSIZE`、内核 trap/上下文保存依赖该栈，解释“为什么必须唯一且已映射”。
+  - D1 失败验证：选择“双 CPU 同时调度同一进程导致上下文损坏”方向正确；官方测试 2 的 1/2/4 输出次数只能验证 fork 数量，建议明确调度日志记录 `(cpuid, pid, state)` 并检查调度器只从 RUNNABLE 选择、不会选中 ZOMBIE/UNUSED/SLEEPING 或同一进程同时 RUNNING。
+  - D2 决策：fork 返回值、独立资源、继承边界、wait 三种情况、`wait(0)` 忽略退出码、exit 保留 ZOMBIE 及父进程退出时（含 ZOMBIE 子进程）过继给 `proczero` 均正确；建议显式写出 `heap_base/heap_top/ustack_npage`、mmap 区域物理页与链表均需独立复制，以及 `proczero` 接管后由其后继 `wait` 回收；Markdown 表格前建议增加空行，避免列表续写与表格解析异常。
+  - D2 失败验证：父子共享物理页导致子进程写入影响父进程，以及“官方测试 3 + 子进程改写用户变量、父进程 wait 后检查原值”的验证思路正确，可补充说明测试变量应位于被复制的用户页（代码/数据/堆/栈/mmap 任选），并核对退出码传递。
+  - D3 决策：sleep_space 为等待对象标识；wait 以父进程 PCB、sys_sleep 以 `&sys_timer`、睡眠锁以锁对象地址为等待通道；三步丢失唤醒时序正确；持锁进入 `proc_sleep`、恢复后重查条件的原则正确；建议进一步明确在持进程锁期间登记 `sleep_space` 与设置 `SLEEPING`，仅持进程锁切出，唤醒返回后释放进程锁并重新获取条件锁再重查。
+  - D3 失败验证：未受锁保护的检查—入睡间隙导致永久阻塞，以及反复运行官方测试 4、记录 sleep 前后 tick 差不少于 30 的验证思路正确；如需覆盖睡眠锁互斥，可另加两个进程竞争同一 `sleeplock` 的自测（可选）。
+  - 追加本记录到 `docs/ai-usage.md`，并更新汇总表。
+- **人工处置**：待用户决定是否采纳上述文字补充与格式建议；本轮未修改 `前置Spec.md`，未执行 Git 暂存或提交。
+- **验证**：`git diff --cached -- 前置Spec.md` 核对用户改动仅涉及 D1–D3 六个学生填写区域；未运行构建或测试，本次为前置 Spec 文档审查。
+- **关联**：本记录 `AI-20261221-02`；相关记录 `AI-20261221-01`、`AI-20261220-06`；分支 `lab-6`；文件 `前置Spec.md`、`docs/ai-usage.md`；提交尚未创建。
 
 ### 记录 N：<任务名称>
 
