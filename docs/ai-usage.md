@@ -31,6 +31,8 @@
 | 2026-12-20 | 代码审查与 `scause` 原因码修复 | `src/kernel/trap/trap_user.c`、`src/kernel/trap/trap_kernel.c`、两份 `前置Spec.md`、`reflection.md`、`prompts.md` | 用户指出 `scause & 0xf` 会截断异常原因码并要求按完整原因码判断、检查数组下标、同步文档；随后要求修复 `trap_kernel.c` 的同样写法 | 使用 `uint64 trap_id = scause & ~(1ULL << 63)` 获取完整原因码，U-mode ecall 直接判断 `scause == 8`，访问 `interrupt_info`/`exception_info` 前检查 `trap_id < 16`，并同步相关描述 | 已人工审阅并采纳，已提交 `61b1f1d` | `make build` 通过；`timeout 3s make -s run` 输出两行 `proczero: hello world`；已确认 trap 代码无 `scause & 0xf`；测试二未重新运行 |
 | 2026-12-20 | Lab5 D1/D2 TODO 实现：数据迁移、堆与栈管理 | `前置Spec.md` D1/D2；`src/kernel/mem/uvm.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/trap/trap_user.c`、`src/kernel/proc/proc.c`、`src/kernel/proc/type.h` | 根据 README.md、前置Spec.md 等相关文件，完成 D1、D2 相关 TODO | 实现 `uvm_copyin/uvm_copyout/uvm_copyin_str`、`uvm_heap_grow/uvm_heap_ungrow`、`uvm_ustack_grow`；实现 `sys_copyin/sys_copyout/sys_copyinstr/sys_brk`；`trap_user_handler` 接入 `syscall()` 与 13/15 号页故障；`proc_t` 增加 `heap_base` 并初始化 | 待人工审查后提交 | 临时副本放宽 D3 骨架告警后构建通过：官方测试 1 输出 1–5 与 `hello, world`；测试 2 堆部分输出 look/grow/equal/ungrow 与预期页表；测试 2 栈部分输出 `1 -> 2` hello、`2 -> 5` world；直接 `make build` 仍受 D3 骨架未实现告警阻塞 |
 | 2026-12-20 | Lab5 D3 TODO 实现：节点池、mmap/munmap、页表复制销毁 | `前置Spec.md` D3；`src/kernel/mem/mmap.c`、`src/kernel/mem/uvm.c`、`src/kernel/mem/method.h`、`src/kernel/syscall/sysfunc.c`、`src/kernel/main.c` | 根据 README.md、前置Spec.md 等相关文件，完成 D3 相关 TODO，并将相关内容记录进入 docs/ai-usage.md | 实现 `mmap_init/mmap_region_alloc/mmap_region_free`；实现 `uvm_mmap_find/uvm_mmap/uvm_munmap`（有序链、合并/拆分、自动选址、返回实际地址）并改 `uvm_mmap` 返回 `uint64`；实现 `sys_mmap/sys_munmap` 参数校验与调试输出；实现 `destroy_pgtbl` 递归销毁和 `uvm_copy_pgtbl` 独立复制；在 `main` 中 `proc_make_first` 前调用 `mmap_init()` | 待人工审查后提交 | `make build` 通过（无警告）；官方测试 3 节点池初始索引 0–255、最终 256 个节点索引无重复遗漏；官方测试 4 mmap/munmap 链与页表变化符合预期（最终空链）；临时生命周期测试验证副本页独立、拷贝修改不影响原表、销毁副本后原表完好 |
+| 2026-12-20 | 整理 Lab5 提交目录与真实运行截图 | `docs/lab-5需提交文件/`、`docs/ai-usage.md` | 按 `Spec提交模板.md` 创建 `docs/lab-5需提交文件`，并在文件夹中完成所有要求的文件 | 复制 `前置Spec.md`；编写 `prompts.md`、`reflection.md`、`tests/self-test.md` 与 `Spec提交模板.md`；在临时副本中运行当前 Lab5 代码并渲染官方测试 1、2（3 张续图）、3（8 张续图）、4（14 阶段图）、5 与边界自测截图 | 待人工审查与提交 | 每个测试临时副本 `make build` 无警告；测试 1 输出 5 个数字与 `hello, world`；测试 2 堆/栈输出符合预期；测试 3 覆盖 512 行节点输出；测试 4 覆盖 14 个阶段；测试 5 输出 `lifecycle test passed`；边界自测 7 项全部 `PASS` |
+| 2026-12-20 | 撰写 Lab5 实验报告 | `docs/lab-5.md` | 沿用 docs/lab-1.md～docs/lab-4.md 的报告惯例，补写 docs/lab-5.md | 参照前序报告章节结构，整理 Lab5 实验目标、实现内容（D1/D2/D3）、官方测试 1–4 实际输出、页表复制/销毁自拟测试与边界自测结果及实验总结 | 待人工审查与提交 | 内容基于已实际运行的测试输出与当前代码实现，未虚构测试结果 |
 
 ## 4. 单次协作详细记录模板
 
@@ -139,6 +141,45 @@
   - 临时生命周期测试：构造两页表并复制代码页、用户栈页与 2 页 mmap 区域；验证新旧页表同 VA 对应不同 PA、内容相同、修改新表数据不影响旧表、trapframe 映射独立而 trampoline 共享；调用 `uvm_destroy_pgtbl(new)` 后旧表数据仍完整，再销毁旧表无异常，输出 `lifecycle test passed`。
   - 临时副本、生成物及测试替换文件均已清理，仓库未保留测试用 `initcode.c`/`main.c` 改动。
 - **关联**：本记录 `AI-20261220-03`；相关记录 `AI-20261220-02`；分支 `lab-5`；代码文件 `src/kernel/mem/mmap.c`、`src/kernel/mem/uvm.c`、`src/kernel/mem/method.h`、`src/kernel/syscall/sysfunc.c`、`src/kernel/main.c`；文档 `前置Spec.md`、`docs/ai-usage.md`；提交尚未创建。
+
+### AI-20261220-04 · 2026-12-20 · 创建 Lab5 提交目录并生成真实运行截图
+
+- **版本与范围**：`lab-5`（基于 `12cc8d6` 提交后的工作树）；按 `Spec提交模板.md` 创建 `docs/lab-5需提交文件/` 并补齐所有必交文件；未修改源码。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户提示：“按 Spec提交模板.md，创建docs/lab-5需提交文件，这一文件夹，并在文件夹中完成所有Spec提交模板.md要求的文件”。
+- **人工判断与约束来源**：`Spec提交模板.md` 要求提交 `前置Spec.md`、`prompts.md`、各官方测试截图（一屏放不下按连续编号续图）、`tests/self-test.md` 与截图、`reflection.md`；截图必须来自真实 QEMU 运行，不能用虚构输出。
+- **AI 成果**：
+  - 创建 `docs/lab-5需提交文件/` 及 `tests/`，复制根目录完成的 `前置Spec.md`，编写 `prompts.md`、`reflection.md`、`tests/self-test.md`，并生成填好分工与勾选项的 `Spec提交模板.md`。
+  - 在基于当前工作树的临时副本中，按 `README.md` 分别替换 `src/user/initcode.c` 或 `src/kernel/main.c`，实际 `make build`/`make run` QEMU 运行并捕获终端输出，渲染为：
+    - `tests/official-test-1.png`；
+    - `tests/official-test-2-01.png`～`official-test-2-03.png`（堆 look/grow、equal/ungrow、栈扩展）；
+    - `tests/official-test-3-01.png`～`official-test-3-08.png`（完整覆盖 512 行节点输出）；
+    - `tests/official-test-4-01.png`～`official-test-4-14.png`（按执行顺序覆盖全部 14 个 mmap/munmap 阶段）；
+    - `tests/official-test-5.png`（页表复制与销毁自拟测试）；
+    - `tests/self-test.png`（边界自测）。
+- **人工处置**：待人工审查后提交；本轮未执行 Git 暂存或提交。
+- **验证**：
+  - 每次临时副本 `make build` 通过（无 warning）；
+  - 测试 1 输出 `get a number from user: 1..5` 与 `get string for user: hello, world`；
+  - 测试 2 堆/栈输出符合预期，测试 3 节点池包含初始/最终各 256 行节点，测试 4 区域链覆盖全部 14 阶段，测试 5 输出 `lifecycle test passed`；
+  - 边界自测 7 项均输出 `PASS`（`brk_below_base`、`brk_equal_after_reject`、`mmap_first`、`mmap_overlap`、`munmap_unmapped_part`、`munmap_valid`、`mmap_auto`）。
+  - 临时测试副本及 `initcode.h` 已清理，仅保留提交目录中的文档与 PNG。
+- **关联**：本记录 `AI-20261220-04`；相关记录 `AI-20261220-02`、`AI-20261220-03`；分支 `lab-5`；目录 `docs/lab-5需提交文件/`；文档 `Spec提交模板.md`、`README.md`、`前置Spec.md`、`docs/ai-usage.md`；提交尚未创建。
+
+### AI-20261220-05 · 2026-12-20 · 撰写 Lab5 实验报告
+
+- **版本与范围**：`lab-5`（基于 `12cc8d6` 提交后的工作树）；新增 `docs/lab-5.md`，沿用 `docs/lab-1.md`～`docs/lab-4.md` 的报告结构。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户提示：“沿用 docs/lab-1.md～docs/lab-4.md 的报告惯例，补写 docs/lab-5.md”。
+- **AI 成果**：编写 `docs/lab-5.md`，包含：
+  - 实验目标：系统调用流程、跨页数据迁移、堆与栈管理、mmap/munmap 与页表生命周期；
+  - 实现内容：按模块说明 D1–D3 实现细节（页表翻译与权限检查、`STR_MAXLEN+1` 终止符、`heap_base` 与页边界、13/15 页故障、节点池、有序链合并/拆分、`uvm_mmap` 返回 `uint64`、页表递归销毁与独立复制）；
+  - 运行结果：官方测试 1、2（堆/栈）、3（节点池）、4（14 阶段区域链表）的实际输出与截图位置；
+  - 补充测试：测试 5 页表复制/销毁自拟测试与边界自测 7 项 PASS；
+  - 实验总结。
+- **人工处置**：待人工审查后提交；本轮未执行 Git 暂存或提交。
+- **验证**：报告内容对照当前代码与已实际运行的测试输出整理，未添加未运行的测试结论；本轮未重新运行测试，但引用的输出来自上一轮真实 QEMU 运行结果。
+- **关联**：本记录 `AI-20261220-05`；相关记录 `AI-20261220-02`、`AI-20261220-03`、`AI-20261220-04`；分支 `lab-5`；文档 `docs/lab-5.md`、`docs/ai-usage.md`；提交尚未创建。
 
 ### 记录 N：<任务名称>
 
