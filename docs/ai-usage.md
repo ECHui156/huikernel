@@ -1,4 +1,4 @@
-# AI 工具使用记录（Lab4）
+# AI 工具使用记录（Lab4/Lab5）
 
 本文件用于记录 Lab4 过程中 AI 工具的使用情况，包括使用的工具、对应任务、关键提示摘要、AI 输出、人工审查与验证结果。提交时可将关键条目整理到 `prompts.md` 与 `reflection.md`。
 
@@ -17,7 +17,7 @@
 | 小组/成员 | 惠子谋 |
 | 主要 AI 工具及版本 | Claude Code（模型：DeepSeek-V4.1-Flash） |
 | 使用日期范围 | 2026-12-19 ~ 2026-12-20 |
-| 关联分支 | `lab-4` |
+| 关联分支 | `lab-4`、`lab-5` |
 
 ## 3. 使用记录
 
@@ -29,6 +29,8 @@
 | 2026-12-19 | 实现 D3 涉及的 TODO | `前置Spec.md` D3；`src/kernel/proc/proc.c`、`src/kernel/mem/kvm.c` | 实现 D3 涉及的 TODO | 实现 `proc_pgtbl_init`、`proc_make_first`，并在 `kvm_init` 增加 `TRAMPOLINE` 与 `KSTACK(0)` 映射 | 已采用并提交 | `make build` 通过；官方测试一输出两行 `proczero: hello world` 后保持用户循环；官方测试二显示时钟标记与 UART 回显；自主测试输出 5 行 |
 | 2026-12-19 | 完成 Lab4 提交材料与证据 | `docs/lab-4需提交文件/`、`前置Spec.md` | 完成所有还需处理的事项，并按 `Spec提交模板.md` 在 `docs/` 新建提交文件夹 | 修复 D3 重复文字；生成 `prompts.md`、`reflection.md`、`tests/self-test.md` 与三张真实运行截图；整理提交模板清单 | 已核对并补填组员（惠子谋）与模型信息 | 测试一/二与自主测试均在真实 QEMU 输出上捕获并渲染；自主测试使用临时副本连续 5 次系统调用 |
 | 2026-12-20 | 代码审查与 `scause` 原因码修复 | `src/kernel/trap/trap_user.c`、`src/kernel/trap/trap_kernel.c`、两份 `前置Spec.md`、`reflection.md`、`prompts.md` | 用户指出 `scause & 0xf` 会截断异常原因码并要求按完整原因码判断、检查数组下标、同步文档；随后要求修复 `trap_kernel.c` 的同样写法 | 使用 `uint64 trap_id = scause & ~(1ULL << 63)` 获取完整原因码，U-mode ecall 直接判断 `scause == 8`，访问 `interrupt_info`/`exception_info` 前检查 `trap_id < 16`，并同步相关描述 | 已人工审阅并采纳，已提交 `61b1f1d` | `make build` 通过；`timeout 3s make -s run` 输出两行 `proczero: hello world`；已确认 trap 代码无 `scause & 0xf`；测试二未重新运行 |
+| 2026-12-20 | Lab5 D1/D2 TODO 实现：数据迁移、堆与栈管理 | `前置Spec.md` D1/D2；`src/kernel/mem/uvm.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/trap/trap_user.c`、`src/kernel/proc/proc.c`、`src/kernel/proc/type.h` | 根据 README.md、前置Spec.md 等相关文件，完成 D1、D2 相关 TODO | 实现 `uvm_copyin/uvm_copyout/uvm_copyin_str`、`uvm_heap_grow/uvm_heap_ungrow`、`uvm_ustack_grow`；实现 `sys_copyin/sys_copyout/sys_copyinstr/sys_brk`；`trap_user_handler` 接入 `syscall()` 与 13/15 号页故障；`proc_t` 增加 `heap_base` 并初始化 | 待人工审查后提交 | 临时副本放宽 D3 骨架告警后构建通过：官方测试 1 输出 1–5 与 `hello, world`；测试 2 堆部分输出 look/grow/equal/ungrow 与预期页表；测试 2 栈部分输出 `1 -> 2` hello、`2 -> 5` world；直接 `make build` 仍受 D3 骨架未实现告警阻塞 |
+| 2026-12-20 | Lab5 D3 TODO 实现：节点池、mmap/munmap、页表复制销毁 | `前置Spec.md` D3；`src/kernel/mem/mmap.c`、`src/kernel/mem/uvm.c`、`src/kernel/mem/method.h`、`src/kernel/syscall/sysfunc.c`、`src/kernel/main.c` | 根据 README.md、前置Spec.md 等相关文件，完成 D3 相关 TODO，并将相关内容记录进入 docs/ai-usage.md | 实现 `mmap_init/mmap_region_alloc/mmap_region_free`；实现 `uvm_mmap_find/uvm_mmap/uvm_munmap`（有序链、合并/拆分、自动选址、返回实际地址）并改 `uvm_mmap` 返回 `uint64`；实现 `sys_mmap/sys_munmap` 参数校验与调试输出；实现 `destroy_pgtbl` 递归销毁和 `uvm_copy_pgtbl` 独立复制；在 `main` 中 `proc_make_first` 前调用 `mmap_init()` | 待人工审查后提交 | `make build` 通过（无警告）；官方测试 3 节点池初始索引 0–255、最终 256 个节点索引无重复遗漏；官方测试 4 mmap/munmap 链与页表变化符合预期（最终空链）；临时生命周期测试验证副本页独立、拷贝修改不影响原表、销毁副本后原表完好 |
 
 ## 4. 单次协作详细记录模板
 
@@ -95,6 +97,48 @@
   - 检查 `src/kernel/trap` 已无 `scause & 0xf` 残留；生成的临时 `src/user/initcode.h` 已清理。
   - 未重新运行临时开启时钟调试输出的官方测试二（本次只改错误分类/越界保护，正常时钟与 UART 分支逻辑未变）。
 - **关联**：本记录 `AI-20261220-01`；相关实现记录 `AI-20261219-03`、`AI-20261219-04`、`AI-20261219-05`；提交 `61b1f1d`；代码文件 `src/kernel/trap/trap_user.c`、`src/kernel/trap/trap_kernel.c`；文档 `前置Spec.md`、`docs/lab-4需提交文件/前置Spec.md`、`docs/lab-4需提交文件/reflection.md`、`docs/lab-4需提交文件/prompts.md`、`docs/ai-usage.md`。
+
+### AI-20261220-02 · 2026-12-20 · 实现 Lab5 D1、D2 相关 TODO
+
+- **版本与范围**：`lab-5`（起点 `9dfc2fe` 合并提交后的工作树）；关联 Lab5 `前置Spec.md` D1、D2 与 `README.md` 任务 1/2；修改 `src/kernel/mem/uvm.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/trap/trap_user.c`、`src/kernel/proc/proc.c`、`src/kernel/proc/type.h`。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户提示：“根据README.md,前置Spec.md等等相关文件,完成D1，D2相关TODO”。上下文包含 Lab5 `README.md`、`前置Spec.md`（学生填写后的 D1–D3）、`Lab5-新手辅助资料.docx`、`mem/uvm.c`、`syscall/sysfunc.c`、`syscall/syscall.c`、`trap/trap_user.c`、`proc/proc.c`、`proc/type.h`、`mem/type.h` 等。
+- **人工判断与约束来源**：`前置Spec.md` D1/D2 要求：用户/内核数据复制需通过用户页表分段翻译并检查权限；`uvm_copyin_str` 最多复制 `maxlen` 字节且不得写 `dst[maxlen]`；堆边界需保留初始不可收缩边界 `heap_base` 并检查 `[heap_base, MMAP_BEGIN]`、64 位差值不得截断；栈扩展只接受 13/15 号缺页且地址在 `[MMAP_END, 栈底)` 的未映射页，连续补齐缺失页，成功后更新 `ustack_npage` 并保持 `sepc`；失败返回 `(uint64)-1`。
+- **AI 成果**：
+  - `src/kernel/mem/uvm.c`：实现 `uvm_copyin`/`uvm_copyout`（按页查 `vm_getpte`，检查 `PTE_V/PTE_U/PTE_R` 或 `PTE_W`，处理页内偏移与跨页分段）；实现 `uvm_copyin_str`（逐字节复制、遇 `\0` 终止、不越界）；实现 `uvm_heap_grow`/`uvm_heap_ungrow`（按字节堆顶与页映射转换，未对齐边界处理）；实现 `uvm_ustack_grow`（校验边界与未映射，补齐多页并返回新页数或 `(uint64)-1`）。
+  - `src/kernel/syscall/sysfunc.c`：实现 `sys_copyin`（元素数换算字节并分批复制打印）、`sys_copyout`（写入 1–5 并返回 5）、`sys_copyinstr`（容量 `STR_MAXLEN+1` 内置终止符后打印）、`sys_brk`（查询/增长/等值/缩小，边界校验、调试输出与 `vm_print`）。
+  - `src/kernel/trap/trap_user.c`：将 `ecall` 分支改为调用 `syscall()` 分发；增加 13/15 号页故障处理，调用 `uvm_ustack_grow`，成功更新 `p->ustack_npage` 并保持 `sepc` 重试，输出 `page fault occured!` 与页数变化。
+  - `src/kernel/proc/type.h`、`src/kernel/proc/proc.c`：为 `proc_t` 增加 `heap_base`，在 `proc_make_first` 中初始化 `heap_base`、`heap_top` 与 `mmap = NULL`。
+- **人工处置**：待人工审查后提交；当前修改未提交。D3 的 `mmap.c`、`uvm.c` 中其余 TODO 骨架未在本次实现，保持原样。
+- **验证**：
+  - 直接 `make -k build`：本次修改文件编译通过，但 `src/kernel/mem/mmap.c`（`mmap_region_alloc`）与 `src/kernel/mem/uvm.c`（D3 未实现的 `uvm_mmap_find`、未使用 static 辅助函数）仍因 `-Werror` 报错，属 Lab5 D3 待实现骨架。
+  - 临时副本放宽 D3 骨架告警（仅副本追加 `-Wno-error=return-type -Wno-error=unused-function`）后构建通过并运行 QEMU：
+    - 官方测试 1：输出 `get a number from user: 1..5` 与 `get string for user: hello, world`。
+    - 官方测试 2 堆部分：`look/grow/equal/ungrow event: ret_heap_top` 依次为 `0x2000/0xb000/0xb000/0x6000`，页表变化符合预期（grow 后物理页 2–10，ungrow 后保留 2–5）。
+    - 官方测试 2 栈部分：输出 `page fault occured! trap id = 15`、`ustack_npage: 1 -> 2`、`get string for user: hello`、`page fault occured! trap id = 15`、`ustack_npage: 2 -> 5`、`get string for user: world`。
+  - 临时测试副本已删除，仓库 `src/user/initcode.c` 未永久修改，生成的 `src/user/initcode.h` 已清理。
+- **关联**：本记录 `AI-20261220-02`；相关记录 `AI-20261220-01`；分支 `lab-5`；代码文件 `src/kernel/mem/uvm.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/trap/trap_user.c`、`src/kernel/proc/proc.c`、`src/kernel/proc/type.h`；文档 `前置Spec.md`、`docs/ai-usage.md`；提交尚未创建。
+
+### AI-20261220-03 · 2026-12-20 · 实现 Lab5 D3 相关 TODO
+
+- **版本与范围**：`lab-5`（起点 `9dfc2fe` 合并提交后的工作树，含 D1/D2 实现）；关联 Lab5 `前置Spec.md` D3 与 `README.md` 任务 3/4/5；修改 `src/kernel/mem/mmap.c`、`src/kernel/mem/uvm.c`、`src/kernel/mem/method.h`、`src/kernel/syscall/sysfunc.c`、`src/kernel/main.c`。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户提示：“根据README.md,前置Spec.md等等相关文件,完成D3相关TODO，并将相关内容记录进入docs/ai-usage.md”。上下文包含 `README.md` 任务 3–5、`前置Spec.md` D3/§2/§6、`Lab5-新手辅助资料.docx`、`src/kernel/mem/mmap.c`、`src/kernel/mem/uvm.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/mem/method.h`、`src/kernel/main.c` 等。
+- **人工判断与约束依据**：D3 与框架约束要求：节点池维护 `node_list[N_MMAP]` 空闲链并由 `list_lk` 保护；正常启动在 `proc_make_first()` 前只调用一次 `mmap_init()`；`mmap_region_t` 描述已分配区域，进程链按 `begin` 有序并合并相邻区域；`uvm_mmap` 在 `mem/method.h` 与 `uvm.c` 同步改为返回 `uint64`（`begin==0` 自动选址返回实际起点）；系统调用层对零长度/未页对齐/越界/重叠等可识别非法参数返回 `-1`，内部 `uvm_mmap/uvm_munmap` 失败按骨架 panic；复制页表只复制代码/数据及堆、已分配用户栈、mmap 区域并保留权限，不复制 trapframe/trampoline；销毁时释放私有用户页、trapframe 与各级页表，trampoline 仅解除映射不得释放。
+- **AI 成果**：
+  - `src/kernel/mem/mmap.c`：实现 `mmap_init`（初始化锁、清空节点池并按 `0..N_MMAP-1` 构建空闲链）、`mmap_region_alloc`（加锁摘取表头节点、空池 panic、返回前清空节点描述）、`mmap_region_free`（检查节点归属并加锁头插归还）。
+  - `src/kernel/mem/uvm.c`：实现 `uvm_mmap_find`（在 `[MMAP_BEGIN, MMAP_END)` 扫描首个足够大空闲间隙）；将 `uvm_mmap` 改为返回 `uint64`，实现显式区域校验、自动选址、有序插入、前后相邻合并（`mmap_merge`）、按页申请物理页并以 `perm | PTE_U` 建立映射；实现 `uvm_munmap`（范围覆盖校验、按整段/左裁/右裁/中间拆分维护有序链、回收节点并通过 `vm_unmappages(..., true)` 释放物理页）；实现 `destroy_pgtbl` 递归释放各级页表页（内核区）与叶子用户数据页（用户区）；实现 `uvm_copy_pgtbl` 复制 `USER_BASE..heap_top`、已分配用户栈 `[TRAPFRAME - ustack_npage*PGSIZE, TRAPFRAME)` 及各 mmap 区域物理页并保留 PTE 权限，不复制 trapframe/trampoline。
+  - `src/kernel/mem/method.h`：同步将 `uvm_mmap` 声明改为返回 `uint64`。
+  - `src/kernel/syscall/sysfunc.c`：实现 `sys_mmap`（字节长度页对齐检查、页数换算、地址范围与重叠检查、调用 `uvm_mmap` 并返回实际起点）、`sys_munmap`（参数与完整覆盖检查、返回 0/-1），成功后在两者中输出 `uvm_show_mmaplist` 与 `vm_print` 调试信息。
+  - `src/kernel/main.c`：在 CPU0 正常启动路径的 `proc_make_first()` 前调用 `mmap_init()` 一次。
+- **人工处置**：待人工审查后提交；本轮未执行暂存或提交。注：前一轮 D1/D2 修改仍在工作区中，与本轮修改共同工作。
+- **验证**：
+  - `make build`：通过（`-Wall -Werror`，无警告，全仓库链接成功）。
+  - 官方测试 3（临时副本按 README 替换 `main.c`）：初始空闲链输出 `node 0..255` 且 `index` 为 0–255；双核并发申请、释放后最终 256 个节点索引覆盖 0–255 全部一次、无重复/遗漏/成环。
+  - 官方测试 4（临时副本按 README 替换 `initcode.c`）：各次 `sys_mmap`/`sys_munmap` 后的 `alloced mmap_region` 链与预期一致（如 `[4,7)`→…→`[0,23)`，自动选址返回 `B+13*PGSIZE`，随后 munmap 逐次拆分/裁剪并最终得到 `empty`）；映射页 PTE flags 为 23（`PTE_R|PTE_W|PTE_U|PTE_V`），解除后映射消失。
+  - 临时生命周期测试：构造两页表并复制代码页、用户栈页与 2 页 mmap 区域；验证新旧页表同 VA 对应不同 PA、内容相同、修改新表数据不影响旧表、trapframe 映射独立而 trampoline 共享；调用 `uvm_destroy_pgtbl(new)` 后旧表数据仍完整，再销毁旧表无异常，输出 `lifecycle test passed`。
+  - 临时副本、生成物及测试替换文件均已清理，仓库未保留测试用 `initcode.c`/`main.c` 改动。
+- **关联**：本记录 `AI-20261220-03`；相关记录 `AI-20261220-02`；分支 `lab-5`；代码文件 `src/kernel/mem/mmap.c`、`src/kernel/mem/uvm.c`、`src/kernel/mem/method.h`、`src/kernel/syscall/sysfunc.c`、`src/kernel/main.c`；文档 `前置Spec.md`、`docs/ai-usage.md`；提交尚未创建。
 
 ### 记录 N：<任务名称>
 

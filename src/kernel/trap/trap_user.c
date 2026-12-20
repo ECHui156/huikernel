@@ -1,5 +1,4 @@
 #include "mod.h"
-#include "../../user/syscall_num.h"
 
 // in trampoline.S
 extern char trampoline[];  // 内核和用户切换的代码
@@ -63,19 +62,24 @@ void trap_user_handler()
             panic("trap_user_handler");
         }
     } else if (scause == 8) {
-        // U-mode ecall：越过当前的4字节ecall指令
+        // U-mode ecall：越过当前的4字节ecall指令后由系统调用表分发
         tf->user_to_kern_epc += 4;
-
-        switch (tf->a7) {
-        case SYS_helloworld:
-            printf("proczero: hello world\n");
-            tf->a0 = 0;
-            break;
-
-        default:
-            printf("\nunknown syscall: a7 = %d, sepc = %p\n", (int)tf->a7, sepc);
+        syscall();
+    } else if (trap_id == 13 || trap_id == 15) {
+        // Load/Store Page Fault：尝试按合法栈扩展处理，成功后保持sepc重试
+        printf("page fault occured! trap id = %d\n", (int)trap_id);
+        uint64 old_npage = p->ustack_npage;
+        uint64 new_npage = uvm_ustack_grow(p->pgtbl, old_npage, stval);
+        if (new_npage == (uint64)-1) {
+            if (trap_id < 16)
+                printf("\nunexpected exception: %s\n", exception_info[trap_id]);
+            else
+                printf("\nunexpected exception: unknown cause\n");
+            printf("trap_id = %p, sepc = %p, stval = %p\n", trap_id, sepc, stval);
             panic("trap_user_handler");
         }
+        printf("ustack_npage: %d -> %d\n", (int)old_npage, (int)new_npage);
+        p->ustack_npage = new_npage;
     } else {
         // 其他异常暂不支持
         if (trap_id < 16)

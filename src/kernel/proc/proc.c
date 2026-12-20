@@ -70,6 +70,8 @@ void proc_make_first()
     vm_mappages(proczero.pgtbl, USER_BASE, code_pa, PGSIZE,
                 PTE_R | PTE_W | PTE_X | PTE_U);
     proczero.heap_top = USER_BASE + PGSIZE;
+    proczero.heap_base = proczero.heap_top;
+    proczero.mmap = NULL;
 
     // 用户入口与初始用户栈顶
     proczero.tf->user_to_kern_epc = USER_BASE;

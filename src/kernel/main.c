@@ -25,6 +25,9 @@ int main()
         trap_kernel_init();
         trap_kernel_inithart();
 
+        // 初始化 mmap 节点仓库，早于首次节点申请
+        mmap_init();
+
         // 创建第一个用户进程 proczero
         proc_make_first();
 
