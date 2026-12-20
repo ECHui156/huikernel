@@ -1,6 +1,6 @@
-# AI 工具使用记录（Lab4/Lab5）
+# AI 工具使用记录（Lab4/Lab5/Lab6）
 
-本文件用于记录 Lab4 过程中 AI 工具的使用情况，包括使用的工具、对应任务、关键提示摘要、AI 输出、人工审查与验证结果。提交时可将关键条目整理到 `prompts.md` 与 `reflection.md`。
+本文件用于记录 Lab4、Lab5、Lab6 过程中 AI 工具的使用情况，包括使用的工具、对应任务、关键提示摘要、AI 输出、人工审查与验证结果。提交时可将关键条目整理到 `prompts.md` 与 `reflection.md`。
 
 ## 1. 使用规范
 
@@ -17,7 +17,7 @@
 | 小组/成员 | 惠子谋 |
 | 主要 AI 工具及版本 | Claude Code（模型：DeepSeek-V4.1-Flash） |
 | 使用日期范围 | 2026-12-19 ~ 2026-12-20 |
-| 关联分支 | `lab-4`、`lab-5` |
+| 关联分支 | `lab-4`、`lab-5`、`lab-6` |
 
 ## 3. 使用记录
 
@@ -33,6 +33,7 @@
 | 2026-12-20 | Lab5 D3 TODO 实现：节点池、mmap/munmap、页表复制销毁 | `前置Spec.md` D3；`src/kernel/mem/mmap.c`、`src/kernel/mem/uvm.c`、`src/kernel/mem/method.h`、`src/kernel/syscall/sysfunc.c`、`src/kernel/main.c` | 根据 README.md、前置Spec.md 等相关文件，完成 D3 相关 TODO，并将相关内容记录进入 docs/ai-usage.md | 实现 `mmap_init/mmap_region_alloc/mmap_region_free`；实现 `uvm_mmap_find/uvm_mmap/uvm_munmap`（有序链、合并/拆分、自动选址、返回实际地址）并改 `uvm_mmap` 返回 `uint64`；实现 `sys_mmap/sys_munmap` 参数校验与调试输出；实现 `destroy_pgtbl` 递归销毁和 `uvm_copy_pgtbl` 独立复制；在 `main` 中 `proc_make_first` 前调用 `mmap_init()` | 待人工审查后提交 | `make build` 通过（无警告）；官方测试 3 节点池初始索引 0–255、最终 256 个节点索引无重复遗漏；官方测试 4 mmap/munmap 链与页表变化符合预期（最终空链）；临时生命周期测试验证副本页独立、拷贝修改不影响原表、销毁副本后原表完好 |
 | 2026-12-20 | 整理 Lab5 提交目录与真实运行截图 | `docs/lab-5需提交文件/`、`docs/ai-usage.md` | 按 `Spec提交模板.md` 创建 `docs/lab-5需提交文件`，并在文件夹中完成所有要求的文件 | 复制 `前置Spec.md`；编写 `prompts.md`、`reflection.md`、`tests/self-test.md` 与 `Spec提交模板.md`；在临时副本中运行当前 Lab5 代码并渲染官方测试 1、2（3 张续图）、3（8 张续图）、4（14 阶段图）、5 与边界自测截图 | 待人工审查与提交 | 每个测试临时副本 `make build` 无警告；测试 1 输出 5 个数字与 `hello, world`；测试 2 堆/栈输出符合预期；测试 3 覆盖 512 行节点输出；测试 4 覆盖 14 个阶段；测试 5 输出 `lifecycle test passed`；边界自测 7 项全部 `PASS` |
 | 2026-12-20 | 撰写 Lab5 实验报告 | `docs/lab-5.md` | 沿用 docs/lab-1.md～docs/lab-4.md 的报告惯例，补写 docs/lab-5.md | 参照前序报告章节结构，整理 Lab5 实验目标、实现内容（D1/D2/D3）、官方测试 1–4 实际输出、页表复制/销毁自拟测试与边界自测结果及实验总结 | 待人工审查与提交 | 内容基于已实际运行的测试输出与当前代码实现，未虚构测试结果 |
+| 2026-12-20 | 核对并合并教师 Lab6 骨架与本地 Lab1–5 成果 | `lab-6` 全部教师改动文件；`src/kernel/proc/proc.c`、`src/kernel/proc/type.h`、`src/kernel/main.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/trap/timer.c` 等 | 对教师 lab6 分支覆盖后的 44 个新增/修改文件做分类，按类别恢复本地实现或精确合并 Lab6 增量并记录 | 通过 `other/lab5..other/lab6` 与 `HEAD..工作区` 对比区分骨架回退和真实增量；恢复 18 个被旧骨架覆盖的本地文件；手工合并 5 个文件，保留本地 `brk/mmap/munmap`、`proc_pgtbl_init/proc_make_first`、`heap_base`、`uvm_mmap` 返回 `uint64` 等实现并接入 Lab6 新接口与 TODO 骨架；保留教师 Lab6 文档、参考图、测试程序、`sleeplock.c` 与系统调用新编号 | 待人工审查；未提交 | 类别 1 文件与 HEAD 完全一致；关键契约 grep 核对通过；临时副本放宽 TODO 骨架告警后 `make build` 成功；默认 `make build` 因未实现的 Lab6 TODO 空函数触发 `-Werror=return-type` 阻塞，尚未运行 QEMU |
 
 ## 4. 单次协作详细记录模板
 
@@ -180,6 +181,31 @@
 - **人工处置**：待人工审查后提交；本轮未执行 Git 暂存或提交。
 - **验证**：报告内容对照当前代码与已实际运行的测试输出整理，未添加未运行的测试结论；本轮未重新运行测试，但引用的输出来自上一轮真实 QEMU 运行结果。
 - **关联**：本记录 `AI-20261220-05`；相关记录 `AI-20261220-02`、`AI-20261220-03`、`AI-20261220-04`；分支 `lab-5`；文档 `docs/lab-5.md`、`docs/ai-usage.md`；提交尚未创建。
+
+### AI-20261220-06 · 2026-12-20 · 核对并合并教师 Lab6 骨架与本地 Lab1–5 成果
+
+- **版本与范围**：`lab-6` 分支，起点 `919d115`（本地 Lab5 完成状态）；教师分支 `other/lab6`（`fcc09b9`）改动已暂存到工作区，共 44 个新增/修改文件。任务为分类并合并教师 Lab6 文件，不实现 Lab6 的 TODO 功能。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求以 Git 合并专家身份分析从远程教师仓库 `lab6` 拉取的新增文件和修改文件，先输出分类报告，再执行 Git 操作与代码合并，并将过程记录到 `docs/ai-usage.md`。分类依据包括 Git 状态、`README.md`、Git 历史以及覆盖前后的代码差异；类别 1 恢复本地、类别 2 本地加精确增量、类别 3 保留远程。
+- **人工判断与依据**：
+  - 通过 `git diff other/lab5 other/lab6` 与 `git diff --cached` 对比确认：教师分支基于旧 Lab5 skeleton，很多文件只是旧骨架覆盖本地已完成实现，并非 Lab6 真正新增内容。
+  - Lab6 真实改动集中在进程数组/状态字段、睡眠锁、调度与生命周期接口、系统调用表与编号、`timer_wait`、测试程序以及 README/Spec/模板/参考图。
+  - `前置Spec.md` 明确提醒保留 Lab5 的 `uvm_mmap` `uint64` 返回类型与 `heap_base` 字段，因此这些不能接受教师旧骨架覆盖。
+  - 在未实现 Lab6 TODO 前，保留本地可工作的 Lab5 实现作为合并基线；新函数保留教师空骨架，待后续实现。
+- **AI 成果**：
+  - 输出完整分类报告：44 个文件分为类别 1 的 18 个、类别 2 手工合并的 5 个、纯增量头文件 4 个、接口更新 6 个、文档/测试/参考图 6 个、纯新增 5 个。
+  - 使用 `git restore --source=HEAD --staged --worktree` 恢复 18 个类别 1 文件（`arch/method.h`、`arch/mod.h`、`arch/type.h`、`boot/entry.S`、`boot/start.c`、`lib/method.h`、`lib/print.c`、`lib/type.h`、`lib/uart.c`、`lock/spinlock.c`、`mem/kvm.c`、`mem/method.h`、`mem/mmap.c`、`mem/pmem.c`、`mem/type.h`、`mem/uvm.c`、`trap/trap_kernel.c`、`trap/trap_user.c`）。
+  - 手工合并 5 个文件：`main.c` 保留本地初始化顺序并加入 `proc_init()`、`proc_scheduler()` 与 `panic`；`proc/type.h` 保留 `heap_base` 并加入教师状态/锁/父子关系/`N_PROC`；`proc/proc.c` 保留本地 `proc_pgtbl_init`/`proc_make_first`（适配 `proc_list` 与 `proczero` 指针），加入教师进程数组和全部新函数 TODO 骨架；`sysfunc.c` 保留本地 `sys_brk/sys_mmap/sys_munmap` 及辅助函数，加入 7 个新系统调用 TODO 空实现，按 Lab6 新接口移除废弃的 `copyin/copyout/copyinstr` 临时调用；`trap/timer.c` 保留本地时钟实现并追加 `timer_wait` 空实现。
+  - 保留教师版 Lab6 `README.md`、`前置Spec.md`、`Spec提交模板.md`、`Lab6-新手辅助资料.docx`、参考图、`src/user/initcode.c`、`src/user/syscall_num.h`、`src/kernel/lock/sleeplock.c` 以及新增的接口声明/系统调用编号与跳转表。
+- **人工处置**：待人工审查与后续 Lab6 TODO 实现；本轮未执行 `git add` 或 `git commit`。类别 1 恢复已同步回退到暂存区；手工合并文件的工作区内容已更新，尚未暂存（`git status` 显示 `MM`）。
+- **验证**：
+  - 类别 1 中 18 个文件均通过 `git diff --quiet HEAD -- <file>` 检查，与本地原有实现完全一致。
+  - 契约核对：`mem/method.h` 与 `uvm.c` 中 `uvm_mmap` 返回 `uint64`；`proc/type.h` 与 `proc.c` 保留 `heap_base`；`main.c` 调用 `proc_init()` 与 `proc_scheduler()`；`src` 中已无 `sys_copyin/sys_copyout/sys_copyinstr` 声明与调用；所有新系统调用声明与 TODO 空实现一一对应。
+  - 在基于当前工作树的临时副本中，放宽空 TODO 骨架告警（`-Wno-error`）后执行 `make build` 成功，生成内核 ELF；临时目录已清理。
+  - 直接执行默认 `make build`（`-Wall -Werror`）退出码 2，首个错误为 `src/kernel/lock/sleeplock.c` 的 `sleeplock_holding` 非 void 函数无返回值（`-Werror=return-type`），属于 Lab6 尚未实现的 TODO 骨架所致，非合并造成的语法/链接冲突。
+  - 未运行 QEMU：Lab6 新增函数仍为空实现，运行时测试应留待 Lab6 TODO 实现阶段。
+  - `git diff --check` 对教师 CRLF 文件报告行尾空格（来自原仓库 CRLF 风格），未发现本轮合并引入的额外空白问题。
+- **关联**：本记录 `AI-20261220-06`；相关记录 `AI-20261220-02`～`AI-20261220-05`；分支 `lab-6`；文件列表见本记录及分类报告；文档 `docs/ai-usage.md`；提交尚未创建。
 
 ### 记录 N：<任务名称>
 

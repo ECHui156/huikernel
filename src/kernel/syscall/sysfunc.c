@@ -1,71 +1,5 @@
 #include "mod.h"
-
-/*
-    测试: 从用户空间传入一个int类型的数组
-    uint64 addr 数组起始地址
-    uint32 len  元素数量
-    成功返回0
-*/
-uint64 sys_copyin()
-{
-    proc_t *p = myproc();
-    uint64 addr;
-    uint32 len;
-    arg_uint64(0, &addr);
-    arg_uint32(1, &len);
-
-    int buf[32];
-    uint32 done = 0;
-    while (done < len)
-    {
-        uint32 n = len - done;
-        if (n > 32)
-            n = 32;
-        uvm_copyin(p->pgtbl, (uint64)buf,
-                   addr + (uint64)done * sizeof(int),
-                   (uint32)(n * sizeof(int)));
-        for (uint32 i = 0; i < n; i++)
-            printf("get a number from user: %d\n", buf[i]);
-        done += n;
-    }
-    return 0;
-}
-
-/*
-    测试: 向用户空间传出一个int类型的数组
-    uint64 addr 数组起始地址
-    成功返回拷贝的元素数量
-*/
-uint64 sys_copyout()
-{
-    proc_t *p = myproc();
-    uint64 addr;
-    int data[5] = {1, 2, 3, 4, 5};
-
-    arg_uint64(0, &addr);
-    uvm_copyout(p->pgtbl, addr, (uint64)data,
-                (uint32)sizeof(data));
-    return 5;
-}
-
-/*
-    测试: 从用户空间传入一个字符串
-    uint64 addr 字符串起始地址
-    成功返回0
-*/
-uint64 sys_copyinstr()
-{
-    proc_t *p = myproc();
-    uint64 addr;
-    char buf[STR_MAXLEN + 1];
-
-    arg_uint64(0, &addr);
-    memset(buf, 0, (uint32)sizeof(buf));
-    uvm_copyin_str(p->pgtbl, (uint64)buf, addr, STR_MAXLEN);
-    buf[STR_MAXLEN] = '\0';
-    printf("get string for user: %s\n", buf);
-    return 0;
-}
+#include "../proc/method.h"
 
 static void brk_debug(proc_t *p, const char *event, uint64 heap_top)
 {
@@ -212,4 +146,70 @@ uint64 sys_munmap()
     uvm_munmap(start, len / PGSIZE);
     mmap_debug(p);
     return 0;
+}
+
+/*
+    打印一个字符串
+    char *str
+    成功返回0
+*/
+uint64 sys_print_str()
+{
+
+}
+
+/*
+    打印一个32位整数
+    int num
+    成功返回0
+*/
+uint64 sys_print_int()
+{
+
+}
+
+/*
+    进程复制
+    返回子进程的pid
+*/
+uint64 sys_fork()
+{
+
+}
+
+/*
+    等待子进程退出
+    uint64 addr_exit_state
+*/
+uint64 sys_wait()
+{
+
+}
+
+/*
+    进程退出
+    int exit_code
+    不返回
+*/
+uint64 sys_exit()
+{
+
+}
+
+/*
+    让进程睡眠一段时间
+    uint32 ntick (1个tick大约0.1秒)
+    成功返回0
+*/
+uint64 sys_sleep()
+{
+
+}
+
+/*
+    返回当前进程的pid
+*/
+uint64 sys_getpid()
+{
+
 }

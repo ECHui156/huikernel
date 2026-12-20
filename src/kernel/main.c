@@ -28,7 +28,8 @@ int main()
         // 初始化 mmap 节点仓库，早于首次节点申请
         mmap_init();
 
-        // 创建第一个用户进程 proczero
+        // 初始化进程模块并创建第一个用户进程 proczero
+        proc_init();
         proc_make_first();
 
         __sync_synchronize();
@@ -47,7 +48,9 @@ int main()
         trap_kernel_inithart();
     }
 
-    // 之后的工作全部由中断驱动
-    while (1)
-        ;
+    // 之后的工作全部交给调度器
+    proc_scheduler();
+
+    panic("main: never back!");
+    return 0;
 }
