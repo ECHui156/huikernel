@@ -16,7 +16,7 @@
 | --- | --- |
 | 小组/成员 | 惠子谋 |
 | 主要 AI 工具及版本 | Claude Code（模型：DeepSeek-V4.1-Flash） |
-| 使用日期范围 | 2026-12-19 ~ 2026-12-20 |
+| 使用日期范围 | 2026-12-19 ~ 2026-12-21 |
 | 关联分支 | `lab-4`、`lab-5`、`lab-6` |
 
 ## 3. 使用记录
@@ -34,6 +34,7 @@
 | 2026-12-20 | 整理 Lab5 提交目录与真实运行截图 | `docs/lab-5需提交文件/`、`docs/ai-usage.md` | 按 `Spec提交模板.md` 创建 `docs/lab-5需提交文件`，并在文件夹中完成所有要求的文件 | 复制 `前置Spec.md`；编写 `prompts.md`、`reflection.md`、`tests/self-test.md` 与 `Spec提交模板.md`；在临时副本中运行当前 Lab5 代码并渲染官方测试 1、2（3 张续图）、3（8 张续图）、4（14 阶段图）、5 与边界自测截图 | 待人工审查与提交 | 每个测试临时副本 `make build` 无警告；测试 1 输出 5 个数字与 `hello, world`；测试 2 堆/栈输出符合预期；测试 3 覆盖 512 行节点输出；测试 4 覆盖 14 个阶段；测试 5 输出 `lifecycle test passed`；边界自测 7 项全部 `PASS` |
 | 2026-12-20 | 撰写 Lab5 实验报告 | `docs/lab-5.md` | 沿用 docs/lab-1.md～docs/lab-4.md 的报告惯例，补写 docs/lab-5.md | 参照前序报告章节结构，整理 Lab5 实验目标、实现内容（D1/D2/D3）、官方测试 1–4 实际输出、页表复制/销毁自拟测试与边界自测结果及实验总结 | 待人工审查与提交 | 内容基于已实际运行的测试输出与当前代码实现，未虚构测试结果 |
 | 2026-12-20 | 核对并合并教师 Lab6 骨架与本地 Lab1–5 成果 | `lab-6` 全部教师改动文件；`src/kernel/proc/proc.c`、`src/kernel/proc/type.h`、`src/kernel/main.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/trap/timer.c` 等 | 对教师 lab6 分支覆盖后的 44 个新增/修改文件做分类，按类别恢复本地实现或精确合并 Lab6 增量并记录 | 通过 `other/lab5..other/lab6` 与 `HEAD..工作区` 对比区分骨架回退和真实增量；恢复 18 个被旧骨架覆盖的本地文件；手工合并 5 个文件，保留本地 `brk/mmap/munmap`、`proc_pgtbl_init/proc_make_first`、`heap_base`、`uvm_mmap` 返回 `uint64` 等实现并接入 Lab6 新接口与 TODO 骨架；保留教师 Lab6 文档、参考图、测试程序、`sleeplock.c` 与系统调用新编号 | 待人工审查；未提交 | 类别 1 文件与 HEAD 完全一致；关键契约 grep 核对通过；临时副本放宽 TODO 骨架告警后 `make build` 成功；默认 `make build` 因未实现的 Lab6 TODO 空函数触发 `-Werror=return-type` 阻塞，尚未运行 QEMU |
+| 2026-12-21 | 调整 Lab6 `main.c` 初始化顺序 | `src/kernel/main.c`、`docs/ai-usage.md` | 用户指出当前 `main.c` 将 trap 初始化置于 mmap/进程初始化之前，与教师仓库顺序不同，询问是否需要调整 | 判断需调整为教师 Lab6 顺序：`mmap_init()` → `proc_init()` → `proc_make_first()` → `trap_kernel_init()` → `trap_kernel_inithart()`；避免在进程/PCB 未初始化前由 `intr_on()` 打开中断后进入调度路径；保留的 Lab5 `proc_make_first` 仍含 `swtch`，待 Lab6 TODO 改写 | 按用户要求调整并记录；未提交 | `grep` 核对顺序与教师一致；临时副本以 `-Wno-error` 执行 `make build` 成功；默认构建仍受未实现 TODO 空函数阻塞；尚未运行 QEMU |
 
 ## 4. 单次协作详细记录模板
 
@@ -206,6 +207,19 @@
   - 未运行 QEMU：Lab6 新增函数仍为空实现，运行时测试应留待 Lab6 TODO 实现阶段。
   - `git diff --check` 对教师 CRLF 文件报告行尾空格（来自原仓库 CRLF 风格），未发现本轮合并引入的额外空白问题。
 - **关联**：本记录 `AI-20261220-06`；相关记录 `AI-20261220-02`～`AI-20261220-05`；分支 `lab-6`；文件列表见本记录及分类报告；文档 `docs/ai-usage.md`；提交尚未创建。
+
+### AI-20261221-01 · 2026-12-21 · 调整 Lab6 `main.c` 初始化顺序
+
+- **版本与范围**：`lab-6` 分支，起点 `8f89725`；仅调整 `src/kernel/main.c` 中 CPU0 的初始化顺序并更新 `docs/ai-usage.md`，不涉及 Lab6 TODO 功能实现。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户提示：“我发现，main.c当前的初始化顺序为：trap_kernel_init(); trap_kernel_inithart(); mmap_init(); proc_init(); proc_make_first();教师仓库 main.c 的顺序为mmap_init(); proc_init(); proc_make_first(); trap_kernel_init(); trap_kernel_inithart();你认为当前需要调整吗，如果你认为，请调整并做ai-usage记录”。
+- **判断与依据**：需要调整。教师 Lab6 `main.c` 将 `mmap_init()`、`proc_init()`、`proc_make_first()` 放在 `trap_kernel_init()/trap_kernel_inithart()` 之前；`trap_kernel_inithart()` 会调用 `intr_on()` 打开 S-mode 中断，若在此之前进程模块与首个 PCB 尚未初始化，时钟中断可能进入调度路径并遇到空 PCB。按 Lab6 设计，`proc_make_first()` 应只完成初始化并解锁、不直接 `swtch`，因此先完成 mmap 与进程初始化，再初始化 PLIC/时钟并开启中断、最后进入 `proc_scheduler()`，与教师骨架一致。当前合并状态中保留的 Lab5 `proc_make_first()` 仍调用 `swtch` 且 Lab6 TODO 尚未实现，分支仍不可运行；此问题需在 Lab6 实现阶段按 README 改写 `proc_make_first()`。
+- **AI 成果**：将 `src/kernel/main.c` 的 CPU0 初始化顺序调整为 `mmap_init()` → `proc_init()` → `proc_make_first()` → `trap_kernel_init()` → `trap_kernel_inithart()`，并将 CPU1 等待注释更新为“等待cpu-0完成内核页表、进程和trap的共享初始化”。
+- **人工处置**：按用户要求执行；本轮未执行 `git add` 或 `git commit`。
+- **验证**：
+  - `grep` 核对 `src/kernel/main.c` 中初始化顺序为 `mmap_init()`（25 行）、`proc_init()`（28 行）、`proc_make_first()`（29 行）、`trap_kernel_init()`（32 行）、`trap_kernel_inithart()`（33 行），与教师 Lab6 `main.c` 顺序一致。
+  - 在基于当前工作树的临时副本中以 `-Wno-error` 执行 `make build` 成功，生成内核 ELF；默认 `make build` 仍因 Lab6 TODO 空函数触发 `-Werror=return-type` 阻塞；未运行 QEMU。
+- **关联**：本记录 `AI-20261221-01`；相关记录 `AI-20261220-06`；分支 `lab-6`；文件 `src/kernel/main.c`、`docs/ai-usage.md`；提交尚未创建。
 
 ### 记录 N：<任务名称>
 

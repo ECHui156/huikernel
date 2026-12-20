@@ -21,10 +21,6 @@ int main()
         kvm_init();
         kvm_inithart();
 
-        // trap初始化: PLIC、系统时钟(共享) 以及本CPU的中断入口(独有)
-        trap_kernel_init();
-        trap_kernel_inithart();
-
         // 初始化 mmap 节点仓库，早于首次节点申请
         mmap_init();
 
@@ -32,12 +28,16 @@ int main()
         proc_init();
         proc_make_first();
 
+        // trap初始化: PLIC、系统时钟(共享) 以及本CPU的中断入口(独有)
+        trap_kernel_init();
+        trap_kernel_inithart();
+
         __sync_synchronize();
         started = 1;
     }
     else
     {
-        // 等待cpu-0完成内核页表和trap的共享初始化
+        // 等待cpu-0完成内核页表、进程和trap的共享初始化
         while (started == 0)
             ;
         __sync_synchronize();
