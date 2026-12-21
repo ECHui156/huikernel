@@ -43,6 +43,8 @@
 | 2026-12-21 | 审查并修正 Lab6 提交文档中与源码不一致的表述 | `docs/lab-6.md`、`docs/lab-6需提交文件/prompts.md`、`reflection.md`、`tests/self-test.md`、`docs/ai-usage.md` | 阅读规范、源码与已完成的 Lab6 提交材料，逐项核对内核栈、进程锁交接、PID 保存顺序、origin/noff、SIE 观测位置、wait_lk 泄漏后果、测试 3 结论及自测覆盖范围；仅修改五个文档，不修改源码、前置Spec、截图和测试代码输出，不执行 git add/commit/push | 修正实验报告 3.1/4.3/5.3/5.4/6.1/6.2/6.4/7.3/8/9.3/9.4 的相关表述；修正 prompts 第 3 节 PID 顺序并补充初始实现与 8e7232a 后续修复边界；按 push_off 实现修正 reflection 的 origin/noff 与观测位置；修正 self-test 的覆盖范围、mmap/泄漏边界及固定 sleep 与 ZOMBIE 的关系；在台账修正 AI-05 并追加勘误、将 AI-06 关联 d4b860b、新增 AI-07 | 已按审查意见完成最小修改；等待人工审查；未执行 git add/commit/push | `git status --short` 仅显示五个文档修改；`git diff --check` 退出 0；两份前置Spec `cmp` 一致；报告 5 个图片相对路径均存在；未重新运行构建或测试（本轮仅文档修正） |
 | 2026-12-21 | 建立 `lab-7` 分支并合入教师 Lab7 骨架、保留本地 Lab1–6 实现 | `Makefile`、`README.md`、`前置Spec.md`、`src/kernel/fs/`、`src/mkfs/`、`src/kernel/main.c`、`src/kernel/syscall/sysfunc.c`、`docs/ai-usage.md` 等 | 结合 README、Git 历史与 `other/lab6..other/lab7` 差异，对教师分支覆盖后的 51 个路径分类：13 个纯新增保留；38 个已修改按类别 1/2/3 处理；先输出分析报告再执行终端操作与代码合并，并记录台账 | 依据 blob/历史对比：13 个新增保留；23 个类别 1 文件恢复 HEAD（含 `sleeplock.c`、`proc/type.h` 的 `heap_base`）；`main.c` 恢复本地并增加 `fs/mod.h` 与 `virtio_disk_init()`；`sysfunc.c` 恢复本地 10 个实现并追加 11 个 Lab7 系统调用空实现；13 个类别 3 文件保留教师版；教师删除的 4 个 Lab6 文件暂保留本地 | 已按分类执行合并，未执行 git commit/push；等待人工审查 | 类别 1（23 个）与 HEAD 完全一致，类别 3（13 个）与新增（13 个）与 `other/lab7` 一致；`main.c` 仅新增 2 行、`sysfunc.c` 仅追加 11 个 stub；临时副本默认 `make -k build` 因 Lab7 TODO 空实现/未使用告警在 `-Werror` 下失败，加上 `-Wno-error` 后内核链接及 `mkfs/disk.img` 生成成功（`make success`）；`git diff --check` 报告教师导入文件既有尾随空白，未运行 QEMU |
 | 2026-12-22 | 审查 Lab7 `前置Spec.md` D1–D3 六处学生填写 | `前置Spec.md`、`docs/ai-usage.md` | 检查 Lab7 `前置Spec.md` 中 D1–D3 六个学生填写区域的答案是否准确，并将本次对话记录在 `docs/ai-usage.md` | 对照 README、`fs/`、`mkfs/` 源码与接口约定核对：D1 的 I/O 完成路径、睡眠锁/全局自旋锁分工及 `proc_return` 调用 `fs_init` 的时机正确；D2 的 active hit、inactive hit、miss、put 的引用与链表端点及 `buffer_freemem` 条件正确；D3 的 bitmap 编号换算、位操作、写回与重复释放验证正确；发现第 111 行多出重复“D3：bitmap 的资源一致性”文字，并建议补充分配/释放路径的写回与 `buffer_put`、有效位数边界及官方测试验证标准 | 仅审查并记录，未修改 `前置Spec.md`；等待用户决定是否完善文字 | 逐行对照 `前置Spec.md`、`README.md`、`src/kernel/fs/bitmap.c`、`buf.c`、`fs.c`、`src/mkfs/mkfs.c`；`git diff --cached -- 前置Spec.md` 仅包含用户六处填写及一行多余文字；本轮未运行构建或测试 |
+| 2026-12-22 | 实现 Lab7 阶段 1/2：磁盘、基础 buffer、superblock 与完整 LRU/内存回收/系统调用 | `src/kernel/mem/kvm.c`、`trap/plic.c`、`trap/trap_kernel.c`、`proc/proc.c`、`fs/{mod.h,fs.c,buf.c,bitmap.c}`、`syscall/{syscall.c,sysfunc.c}`、`docs/ai-usage.md` | 根据 README、前置 Spec 等完成第一阶段磁盘映射、中断、基础 buffer、superblock 初始化并通过官方测试 1；第二阶段完整 LRU 缓存管理、内存回收和相关系统调用并通过官方测试 3 | 完成 `vm_getpte(NULL)` 内核页表回退与 VirtIO 映射、PLIC/trap 磁盘中断分发、`proc_return` 中仅 proczero 调用 `fs_init`、`fs_init` 读取并校验 superblock、`buffer_init/get/put/read/write/freemem` LRU 实现与 `buf_valid` 加载状态；实现 `sys_get_block/read_block/write_block/put_block/show_buffer/flush_buffer` 并在 `syscall.c` 注册；补齐 `fs/mod.h` 所需声明；阶段 3 bitmap 与 `sys_alloc_*`/`sys_show_*` 暂保留编译安全的 TODO 占位 | 已实现并验证，等待人工审查；未执行 git add/commit/push | 临时副本默认 `-Werror` 构建成功；官方测试 1 输出完整 `disk layout information` 及 `hello, world!`；临时将 `N_BUFFER` 设为 `N_BUFFER_TEST` 并替换 test-3 后构建成功，输出 state-1～state-6 全部链表顺序、引用、页地址与 `ABCDEFGH` 读回结果均与参考图一致 |
+| 2026-12-22 | 实现 Lab7 阶段 3：bitmap 分配、释放与持久化 | `src/kernel/fs/bitmap.c`、`src/kernel/syscall/{syscall.c,sysfunc.c}`、`docs/ai-usage.md` | 继续完成 bitmap 分配、释放与持久化，通过官方测试 2 | 实现 `bitmap_search_and_set`/`bitmap_clear`（多块扫描、最后一块有效位、置位/清零后 `buffer_write` 写回、重复释放不写回）、`bitmap_alloc_block`/`bitmap_alloc_inode`（返回全局编号、无空闲返回 `(uint32)-1`）、`bitmap_free_block`/`bitmap_free_inode`（范围校验与全局编号换算）；`syscall.c` 注册 `SYS_alloc_block`～`SYS_show_bitmap`；`sysfunc.c` 实现 5 个 bitmap 系统调用（含 `choose_bitmap` 0→data、1→inode 的映射）；回归测试 1、3 保持通过 | 已实现并验证，等待人工审查；未执行 git add/commit/push | 临时副本按 README 将 `N_BUFFER` 设为 `N_BUFFER_TEST` 并替换 test-2 后 clean `make -s build` 成功；官方测试 2 输出 data bitmap `1067`～`1086`、释放偶数块后剩 `1068`～`1086` 偶数、全部释放后 `over!`，inode bitmap `0`～`19`、释放后 `over!`，与 `picture/test-2.png` 一致；回归官方测试 1 与测试 3 输出保持正确 |
 
 ## 4. 单次协作详细记录模板
 
@@ -418,6 +420,43 @@
 - **人工处置**：审查意见供用户决定是否采纳并修改 `前置Spec.md`；保留用户原有暂存修改未动，未执行 `git add`、`git commit`、`git push`。
 - **验证**：逐行核对 `前置Spec.md`、`README.md`、`src/kernel/fs/bitmap.c`、`src/kernel/fs/buf.c`、`src/kernel/fs/fs.c`、`src/kernel/fs/virtio.c`、`src/mkfs/mkfs.c`；`git diff --cached -- 前置Spec.md` 显示用户仅修改六处填写区域且第 111 行包含多余重复文字；本轮未运行构建或测试。
 - **关联**：本记录 `AI-20261222-01`；相关记录 `AI-20261221-08`；分支 `lab-7`；基准提交 `78adbaa`；审查目标 `前置Spec.md`；文档 `docs/ai-usage.md`；本轮尚未创建提交。
+
+### AI-20261222-02 · 2026-12-22 · 实现 Lab7 阶段 1/2：磁盘、基础 buffer 与 LRU 缓存
+
+- **版本与范围**：`lab-7` 分支，当前提交 `a9ca10e`；按 `README.md` 与 `前置Spec.md` 实现 Lab7 第一阶段（磁盘映射、中断、基础 buffer、superblock 初始化）和第二阶段（完整 LRU 缓存管理、内存回收、buffer 相关系统调用），并用官方测试 1、3 验证；本轮阶段 3 的 bitmap 分配/释放与相关系统调用尚未实现，仅保留编译安全占位。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户提示：“根据README、前置 Spec 等等相关文件，完成：第一阶段完成磁盘映射、中断、基础 buffer、superblock 初始化，通过官方测试 1。第二阶段完成完整 LRU 缓存管理、内存回收和相关系统调用，通过官方测试 3。”
+- **人工判断与依据**：
+  - 第一阶段：`mem/kvm.c` 的 `vm_getpte` 在 `pgtbl == NULL` 时使用内核页表，`kvm_init` 映射 `VIRTIO_BASE`；`trap/plic.c` 设置并使能 `VIRTIO_IRQ`；`trap/trap_kernel.c` 的 `external_interrupt_handler` 分派 `virtio_disk_intr`；`proc/proc.c` 的 `proc_return` 在释放进程锁后仅对 `p->pid == 1` 调用 `fs_init`（避免所有 fork 子进程首次调度重复初始化文件系统）；`fs/fs.c` 初始化 buffer 后读取 block 0，校验 `FS_MAGIC` 并调用给定 `sb_print`；补齐 `fs/mod.h` 对 `mem/method.h`、`proc/type.h`、`proc/method.h` 的引用以声明 `vm_getpte`、`proc_sleep`、`proc_wakeup` 等接口。
+  - 第二阶段：`fs/buf.c` 实现 `buffer_init`（约定顺序插入不活跃链表）、`buffer_get`（活跃命中 `ref++` 移到活跃 `head->next`；不活跃命中 `ref` 0→1 移到活跃 `head->next`；miss 取不活跃 `head->prev`，设块号、`ref=1`，移到活跃 `head->prev`，释放 `lk_buf_cache` 后再取得 buffer 睡眠锁并加载数据）、`buffer_put`（释放睡眠锁后在 `lk_buf_cache` 下减引用，归零移到不活跃 `head->next`）、`buffer_read/buffer_write`（检查睡眠锁后调用 `virtio_disk_rw`）、`buffer_freemem`（从非活跃链表尾向前回收 `ref==0 && data!=NULL` 的物理页，清空 `data`、`block_num=BLOCK_NUM_UNUSED`，返回实际回收数量）。增加 `buf_valid[]` 记录 buffer 数据是否对应当前 block，避免 miss 复用已有数据页或并发命中时读到旧块。
+  - 相关系统调用：`syscall.c` 注册 `SYS_get_block`～`SYS_flush_buffer`；`sysfunc.c` 实现 `sys_get_block`、`sys_put_block`、`sys_read_block`（`uvm_copyout`）、`sys_write_block`（`uvm_copyin` 后 `buffer_write`）、`sys_show_buffer`（调用给定 `buffer_print_info`）、`sys_flush_buffer`（调用 `buffer_freemem`），均校验当前进程与 buffer 睡眠锁；`sys_alloc_block` 等阶段 3 stub 返回 `(uint64)-1`，`fs/bitmap.c` 静态 helper 加 `__attribute__((unused))` 并保留 TODO 返回值，使 `-Werror` 构建通过。
+- **AI 成果**：修改 `src/kernel/mem/kvm.c`、`src/kernel/trap/plic.c`、`src/kernel/trap/trap_kernel.c`、`src/kernel/proc/proc.c`、`src/kernel/fs/{mod.h,fs.c,buf.c,bitmap.c}`、`src/kernel/syscall/{syscall.c,sysfunc.c}` 与 `docs/ai-usage.md`；未修改教师提供的 `virtio.c`、测试程序或 Makefile。
+- **人工处置**：已实现并完成官方测试验证，等待人工审查；本轮未执行 `git add`、`git commit`、`git push`。
+- **验证**：
+  - 在独立临时副本中执行 `make -s build`（默认 `-Wall -Werror`）退出码 0，输出 `Preparing disk.img...` 与 `===== make success! =====`。
+  - 官方测试 1（默认 `initcode.c` 测试 1）：`timeout 15s make -s run` 输出 `cpu 0/1 is booting!`、完整 `disk layout information`（super block block[0]、inode bitmap block[1 - 2]、inode region block[3 - 1026]、data bitmap block[1027 - 1066]、data region block[1067 - 1311786]、block size 4096 Byte、total size 5124 MB、total inode 65536）及 `hello, world!`，与 `picture/test-1.png` 一致。
+  - 官方测试 3（仅在临时副本中按 README 将 `N_BUFFER` 设为 `N_BUFFER_TEST`、替换 `src/user/initcode.c` 为 README test-3，清理后 `make -s build` 退出码 0）：`timeout 25s make -s run` 输出 state-1～state-6 全部与 `picture/test-3(1).png`、`picture/test-3(2).png` 一致：初始 buffer 0/page `0x80415000`/block0 在不活跃头，写入读取 `write data: ABCDEFGH`、`read data: ABCDEFGH`，state-4 活跃链表 `2/3/4/5/6` 对应 `5000/5003/5007/5002/5004`，state-5 put 后不活跃 `6/2/4/1/0/7`，state-6 flush 3 释放后三个节点 page 为 0、block 为 -1；test-3 的初始输出包含既有用户栈 page fault 调试打印（`ustack_npage: 1 -> 2/3`），不影响状态与数据验收。
+  - 阶段 3 的 bitmap 与 `SYS_alloc_block`～`SYS_show_bitmap` 仍为 TODO 占位，未运行官方测试 2；未修改正式仓库的测试入口与 `N_BUFFER` 默认值。
+- **关联**：本记录 `AI-20261222-02`；相关记录 `AI-20261222-01`、`AI-20261221-08`；分支 `lab-7`；基准提交 `a9ca10e`；文件 `src/kernel/mem/kvm.c`、`src/kernel/trap/plic.c`、`src/kernel/trap/trap_kernel.c`、`src/kernel/proc/proc.c`、`src/kernel/fs/mod.h`、`src/kernel/fs/fs.c`、`src/kernel/fs/buf.c`、`src/kernel/fs/bitmap.c`、`src/kernel/syscall/syscall.c`、`src/kernel/syscall/sysfunc.c`、`docs/ai-usage.md`；本轮尚未创建提交。
+
+### AI-20261222-03 · 2026-12-22 · 实现 Lab7 阶段 3：bitmap 分配、释放与持久化
+
+- **版本与范围**：`lab-7` 分支，当前提交 `a9ca10e`（工作区包含本轮开始前尚未提交的阶段 1/2 改动）；本轮按 README、前置 Spec 与 `fs/bitmap.c` 注释完成 bitmap 分配、释放、写回与测试系统调用，通过官方测试 2，并回归测试 1、3。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户提示：“继续完成 bitmap 分配、释放与持久化，通过官方测试 2”。
+- **人工判断与依据**：
+  - `bitmap_search_and_set(bitmap_block_num, valid_count)` 通过 `buffer_get` 取得位图块及睡眠锁，按字节、位顺序只扫描 `valid_count` 个有效 bit（兼容最后一块不足整块），找到 0 置 1 后调用 `buffer_write` 持久化并 `buffer_put`，返回块内 bit 索引；无空闲返回 `(uint32)-1`。
+  - `bitmap_clear` 在 buffer 睡眠锁下检查目标 bit，只有原为 1 时才清 0 并 `buffer_write` 写回；重复释放时发现 bit 已为 0 则跳过修改/写回，但仍调用 `buffer_put` 释放引用与睡眠锁。
+  - `bitmap_alloc_block`/`bitmap_alloc_inode` 按 `BIT_PER_BLOCK` 逐块调用搜索，data block 返回 `sb.data_firstblock + block * BIT_PER_BLOCK + bit` 的全局块号，inode 返回 `block * BIT_PER_BLOCK + bit`；`bitmap_free_block`/`bitmap_free_inode` 先检查数据块范围或 `inode_num < sb.total_inodes`，再换算到位图块与位索引清除。
+  - `sysfunc.c`：`sys_alloc_block`/`sys_alloc_inode` 将 `(uint32)-1` 转换返回 `(uint64)-1`；`sys_free_block`/`sys_free_inode` 读取参数调用释放并返回 0；`sys_show_bitmap` 按测试约定将 `choose_bitmap == 0` 映射到 `bitmap_print(true)`（data bitmap），`choose_bitmap == 1` 映射到 `bitmap_print(false)`（inode bitmap），其他值返回 -1；`syscall.c` 注册 11–15 号系统调用。
+- **AI 成果**：修改 `src/kernel/fs/bitmap.c`、`src/kernel/syscall/syscall.c`、`src/kernel/syscall/sysfunc.c` 及 `docs/ai-usage.md`；未修改教师提供的 bitmap 打印函数、测试程序与 Makefile。
+- **人工处置**：已实现并完成官方测试 2 与回归验证，等待人工审查；本轮未执行 `git add`、`git commit`、`git push`。
+- **验证**：
+  - 在独立临时副本中按 README 将 `N_BUFFER` 设为 `N_BUFFER_TEST`、替换 `src/user/initcode.c` 为 test-2，执行 clean `make -s build` 退出码 0（输出 `Preparing disk.img...`、`===== make success! =====`）。
+  - `timeout 25s make -s run` 官方测试 2 实际输出：`data bitmap alloced bits:` 后为 `1067 1068 ... 1086 over!`；释放偶数块后为 `1068 1070 ... 1086 over!`；全部释放后 `over!`；`inode bitmap alloced bits:` 后为 `0 1 ... 19 over!`；全部释放后 `over!`，与 `picture/test-2.png` 一致，证明跨 buffer flush 后位图持久化正确。
+  - 回归测试 1（默认 `N_BUFFER` 与 test-1）输出完整 superblock 布局与 `hello, world!`；回归测试 3（临时 `N_BUFFER_TEST` 与 test-3）state-1～state-6 及 `write data: ABCDEFGH` / `read data: ABCDEFGH` 保持与参考图一致。
+  - 临时副本与日志已清理；正式仓库未修改 `N_BUFFER` 默认值、`initcode.c` 或测试图片。
+- **关联**：本记录 `AI-20261222-03`；相关记录 `AI-20261222-02`、`AI-20261222-01`；分支 `lab-7`；基准提交 `a9ca10e`；文件 `src/kernel/fs/bitmap.c`、`src/kernel/syscall/syscall.c`、`src/kernel/syscall/sysfunc.c`、`docs/ai-usage.md`；本轮尚未创建提交。
 
 ### 记录 N：<任务名称>
 

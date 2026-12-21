@@ -16,6 +16,9 @@ extern char trampoline[];
 // 提示：使用 VA_TO_VPN + PTE_TO_PA + PA_TO_PTE
 pte_t *vm_getpte(pgtbl_t pgtbl, uint64 va, bool alloc)
 {
+    // pgtbl 为 NULL 时使用内核页表, 供驱动等内核代码查询内核虚拟地址
+    if (pgtbl == NULL)
+        pgtbl = kernel_pgtbl;
     assert(pgtbl != NULL, "vm_getpte: pgtbl is NULL");
     assert(va < VA_MAX, "vm_getpte: va out of range");
 
@@ -105,6 +108,7 @@ void kvm_init()
     vm_mappages(kernel_pgtbl, UART_BASE, UART_BASE, PGSIZE, PTE_R | PTE_W);
     vm_mappages(kernel_pgtbl, CLINT_BASE, CLINT_BASE, CLINT_SIZE, PTE_R | PTE_W);
     vm_mappages(kernel_pgtbl, PLIC_BASE, PLIC_BASE, PLIC_SIZE, PTE_R | PTE_W);
+    vm_mappages(kernel_pgtbl, VIRTIO_BASE, VIRTIO_BASE, PGSIZE, PTE_R | PTE_W);
 
     // 内核代码区 KERNEL_BASE ~ KERNEL_DATA, 可读可执行
     vm_mappages(kernel_pgtbl, KERNEL_BASE, KERNEL_BASE,

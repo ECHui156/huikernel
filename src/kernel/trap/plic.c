@@ -3,16 +3,17 @@
 // PLIC初始化
 void plic_init()
 {
-    // 设置UART中断优先级
+    // 设置UART与VirtIO磁盘中断优先级
     *(uint32 *)(PLIC_PRIORITY(UART_IRQ)) = 1;
+    *(uint32 *)(PLIC_PRIORITY(VIRTIO_IRQ)) = 1;
 }
 
 // PLIC核心初始化
 void plic_inithart()
 {
     int hartid = mycpuid();
-    // 使能中断开关
-    *(uint32 *)PLIC_SENABLE(hartid) = (1 << UART_IRQ);
+    // 使能UART与VirtIO磁盘中断
+    *(uint32 *)PLIC_SENABLE(hartid) = (1U << UART_IRQ) | (1U << VIRTIO_IRQ);
     // 设置响应阈值
     *(uint32 *)PLIC_SPRIORITY(hartid) = 0;
 }

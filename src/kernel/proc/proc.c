@@ -63,6 +63,11 @@ static void proc_return()
     assert(spinlock_holding(&p->lk), "proc_return: proc lock not held");
 
     spinlock_release(&p->lk);
+
+    // proczero首次进入内核时初始化文件系统 (此时已释放进程锁, 可睡眠等待磁盘)
+    if (p->pid == 1)
+        fs_init();
+
     trap_user_return();
 
     panic("proc_return: returned");

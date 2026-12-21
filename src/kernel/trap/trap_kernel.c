@@ -138,7 +138,7 @@ void trap_kernel_handler()
     w_sstatus(sstatus);
 }
 
-// 外设中断处理 (基于PLIC，lab-3只需要识别和处理UART中断)
+// 外设中断处理 (基于PLIC，识别并处理UART与VirtIO磁盘中断)
 void external_interrupt_handler()
 {
     // 向PLIC领取中断号, 没有中断时返回0
@@ -149,6 +149,8 @@ void external_interrupt_handler()
 
     if (irq == UART_IRQ)
         uart_intr();
+    else if (irq == VIRTIO_IRQ)
+        virtio_disk_intr();
     else
     {
         printf("unexpected external interrupt: irq = %d\n", irq);
