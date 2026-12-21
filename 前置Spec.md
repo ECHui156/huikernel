@@ -1,156 +1,139 @@
-# Lab6 前置 Spec（学生版，C 框架）
+# Lab7 前置 Spec（学生版，C 框架）
 
-本文件供两人小组与 AI 共同使用。先读本分支 `README.md` 和课堂讲义，再读第 1、2 节；只填写第 3 节的 D1–D3，按第 6 节分阶段实现，按第 4、5 节验收。提交材料仍以 `Spec提交模板.md` 为准，不增加提交项。
+本文件供两人小组与 AI 共同使用。先读本分支 `README.md`，再读第 1、2 节；只填写第 3 节的 D1–D3，按第 6 节分阶段实现，按第 4、5 节验收。提交材料仍以 `Spec提交模板.md` 为准，不增加提交项。
 
 ## 1. 实验目标
 
-把只有一个用户进程的内核扩展为可管理多个进程的系统：创建第一个进程后，调度器从 PCB 数组中选择可运行进程；用户程序可使用 `fork`、`wait`、`exit`、`sleep` 等系统调用；时钟中断促使进程让出 CPU。
+在 Lab6 的多进程内核上引入持久化磁盘，建立以 block 为单位的读写能力，并以 buffer cache 和 bitmap 管理磁盘资源。你将用 AI 实现当前分支 TODO，但必须先说明：异步磁盘 I/O 如何完成、缓存何时可复用、bitmap 如何保持资源分配正确。
 
-本实验不要求设计新的调度算法；使用框架要求的轮转/扫描策略即可。重点是让 AI 实现前先把状态和资源归属讲清楚。
+本实验只构建文件系统的底层设施；不要求实现 inode、目录项或文件打开接口。
 
-**开始本实验前：**老师分支仍保留前序实验的空函数。先把本组已经验收通过的 Lab5 代码合入当前分支并回归 Lab5 关键测试；确认系统调用和用户虚拟内存正常后，再让 AI 只处理 Lab6 新增任务。不要让 AI 重做全部前序实验。
+**开始本实验前：**老师分支仍保留前序实验的空函数。先把本组已经验收通过的 Lab6 代码合入当前分支并回归 Lab6 关键测试；确认多进程、sleep/wakeup 和内存管理正常后，再让 AI 只处理 Lab7 新增任务。否则磁盘 I/O 的睡眠/唤醒会建立在未完成的进程系统上，故障很难定位。
 
-**继承接口提醒：**合入前序代码时，定义与声明必须一起保留；尤其 Lab5 已把 `uvm_mmap` 的定义和 `mem/method.h` 声明同步改为 `uint64`，不要被当前分支保留的旧 `void` 骨架覆盖。Lab5 如增加了初始堆边界字段，须一并合入，并在创建、fork 复制及回收时正确维护。
+**继承接口提醒：**合入前序代码时，定义与声明必须一起保留；尤其 Lab5 已把 `uvm_mmap` 的定义和 `mem/method.h` 声明同步改为 `uint64`，不要被当前分支保留的旧 `void` 骨架覆盖。同时保留 Lab5 起记录的不可收缩初始堆顶（如 `heap_base`）：它依据实际镜像与保留映射建立，不能仅凭可变 `heap_top` 推断；fork 继承该边界。
 
-## 2. 已有框架与接口
+## 2. 已有框架与不可改变的事实
 
 下表中未以 `src/` 开头的源码路径，均相对本分支的 `src/kernel/`。
 
 | 文件 | 接口/对象 |
 |---|---|
-| `proc/proc.c` | `proc_init`、`proc_alloc`、`proc_fork`、`proc_wait`、`proc_exit`、`proc_yield`、`proc_sleep`、`proc_wakeup`、`proc_scheduler` |
-| `proc/type.h` | `proc_t`、`enum proc_state`、PCB 数组、父子关系、sleep space |
-| `mem/kvm.c` | 为 `N_PROC` 个进程预先建立彼此独立的 `KSTACK(i)` 内核栈映射 |
-| `lock/sleeplock.c` | `sleeplock_acquire/release`；底层使用 `proc_sleep/wakeup` |
-| `trap/timer.c` | tick 计数与等待；每 tick 唤醒时钟通道，等待者重查是否到期 |
-| `trap/trap_user.c`、`trap/trap_kernel.c` | 用户/内核态时钟中断中的调度触发 |
-| `syscall/sysfunc.c` | `sys_fork`、`sys_wait`、`sys_exit`、`sys_sleep`、`sys_getpid` |
+| `fs/virtio.c` | `virtio_disk_init`、`virtio_disk_rw`、`virtio_disk_intr`；底层驱动已给出 |
+| `fs/buf.c` | `buffer_init`、`buffer_get`、`buffer_put`、`buffer_write`、`buffer_freemem` |
+| `fs/bitmap.c` | data block 与 inode 的 bitmap 分配/释放 |
+| `fs/fs.c` | `fs_init`，读入并输出 superblock 信息 |
+| `mem/kvm.c`、`trap/plic.c`、`trap/trap_kernel.c` | 磁盘寄存器映射、磁盘中断使能与分发 |
+| `syscall/sysfunc.c` | bitmap 与 buffer 的测试系统调用 |
 
-`proczero` 是本框架的根进程并保持存活；其他父进程先退出时，所有子进程（包括已经成为 ZOMBIE 的）需要重新交由它负责后续回收。
+- 磁盘以 `BLOCK_SIZE` 为基本单位；`disk.img` 的布局为 `[superblock | inode bitmap | inode region | data bitmap | data region]`。
+- `buffer_t.block_num` 和 `buffer_t.ref` 受全局 `lk_buf_cache` 保护；`buffer_t.data` 和 `buffer_t.disk` 受该 buffer 的睡眠锁 `slk` 保护。
+- 活跃链表中 buffer 的 `ref > 0`，非活跃链表中 `ref == 0`；两条链都遵守 LRU：`head->next` 最活跃，`head->prev` 最不活跃。
+- 磁盘 I/O 会等待中断完成，因此 `fs_init` 必须在可睡眠的进程上下文中运行，而不是早期内核初始化阶段。
+- bitmap 中 bit 为 1 表示资源已分配，bit 为 0 表示空闲；bitmap 区域可能跨越多个 block。
 
 **阅读依据：**本文是 C 框架的实验增量说明，不是独立于项目的完整实现需求。让 AI 同时阅读本分支 README、头文件、相关源码和测试；骨架中的空函数或临时 `return 0` 不代表正确行为。除本文明确说明的更正外，若材料与真实接口冲突，先记录冲突并向助教确认，不自行改测试或改用其他项目的接口。
 
 ### 2.1 关键接口约定
 
-`ctx` 是内核上下文，用于调度切换；trapframe 保存用户寄存器。二者服务于不同的切换，不应混用。
+buffer 是一个磁盘块在内存中的缓存；hit 表示已有对应缓存，miss 表示需要装入目标块。LRU 表示按最近使用情况选择复用对象；bitmap 是用一个 bit 表示一项资源是否占用的位图。
 
 | 接口/对象 | 调用前与调用后的约定 |
 |---|---|
-| `proc_alloc()` / `proc_free(p)` | 申请成功返回的 PCB 带进程锁；释放函数要求调用者持有目标进程锁。沿调用链检查锁的交接，不能凭习惯重复加锁 |
-| `proc_sched()` / `proc_scheduler()` | 前者仅携带当前进程锁切回调度器，调用前状态已不再是 `RUNNING`，不得携带其他自旋锁；后者选择可运行进程并切入。首次进入还要经过本分支的 `proc_return` |
-| `proc_sleep(space, lock)` | 调用者带着保护等待条件的锁进入；睡眠、唤醒并恢复运行后，应重新持有该锁并检查条件。`space` 是等待对象标识，不是时长 |
-| `proc_wakeup(space)` | 使等待同一对象的进程变为可运行，不保证它立即获得 CPU 或资源 |
-| `timer_wait(ntick)` | `ntick` 是要等待的 tick 数，不是绝对截止时刻；每 tick 更新后唤醒时钟通道，等待者在条件锁下重查经过的 ticks，未满继续 sleep；使用已有 M-mode 时钟设施，不重写 `timer_init` |
-| `proc_wait(user_addr)` / `sys_wait` | 有僵尸子进程则保存 pid/退出码、回收并返回 pid；`user_addr==0` 合法，表示忽略退出状态，不向零地址写；没有子进程返回 `-1`；有子但未退出则阻塞等待并重查 |
+| `buffer_get(block_num)` | 成功返回时，已取得目标块的引用和该 buffer 的睡眠锁，数据可供访问；调用者用完必须 `buffer_put` |
+| `buffer_write(buf)` | 调用者已经持有 buffer 睡眠锁；经 `virtio_disk_rw(buf, true)` 写入磁盘，不是仅标记一个稍后回写的 dirty 位 |
+| `buffer_put(buf)` | 结束本次数据访问并归还引用；引用归零不等于立即释放 `data` 页，缓存仍可能再次命中 |
+| `buffer_freemem(count)` | 回收符合条件的非活跃 buffer 的数据页，并把已回收节点的 `block_num` 置为 `BLOCK_NUM_UNUSED`；返回实际回收数量，不能当作“无条件清空所有缓存” |
+| `buffer_t.disk` | 已给驱动用它表示 I/O 尚未完成；中断处理清除状态并唤醒等待者。它不是 dirty 位，不要自行改变含义 |
+| `bitmap_alloc_block()` / `bitmap_alloc_inode()` | 分别返回全局 data block 号和 inode 号，不是 bitmap 所在块的编号；修改位图后需持久化 |
 
-**时钟与锁约束：**用户与内核时钟路径都要处理既有 S-mode 软件中断；仅 CPU-0 更新全局 ticks，各核仍须清除自身 SSIP。只有当前 PCB 非空且处于 `RUNNING` 时才触发 yield，调度器或启动期间不能对空进程 yield。内核 trap 若跨越调度，返回前恢复进入时保存的 `sepc/sstatus`，不能覆盖成其他进程的值。涉及父子关系、退出发布、wait 扫描与唤醒时，必须采用一致的锁保护与取锁顺序；避免父锁→子锁和子锁→父锁互相等待，也避免持有目标锁再调用会重复取该锁的 wakeup。条件锁到进程锁的交接由 `proc_sleep` 完成，不能持有无关自旋锁进入调度。
+耗时的磁盘读写和等待 buffer 睡眠锁不能一直占着全局 `lk_buf_cache` 自旋锁。驱动内部的 `vdisk_lock` 有配套 `proc_sleep` 释放/恢复协议，不要修改已给驱动来规避死锁。
 
-### 2.2 两种切换、两类现场
+### 2.2 本实验依赖链
 
-阅读图后，在 D1 中补全进程状态变化，在 D3 中解释睡眠为什么不能丢失唤醒。
+superblock（超级块）保存磁盘布局，读取它已经需要 buffer，不是只接通磁盘中断就能完成。
 
 ```text
-用户程序 ← 用户寄存器/trapframe → 本进程的内核执行路径
-                                   ↕ ctx + 独立内核栈
-                                 调度器
-                                   ↕ 另一进程的 ctx
-                              另一进程的内核执行路径
+Lab6 进程 + sleep/wakeup
+        ↓
+磁盘映射与中断 + 已给 VirtIO 驱动
+        ↓
+buffer 读写与生命周期 → 读取 superblock（官方测试 1）
+        ↓
+bitmap 分配/释放（官方测试 2）
+buffer LRU 的完整行为另由官方测试 3 检查
 ```
 
-本实验不增加文件描述符、cwd 或 ELF 装载，也不设计优先级调度。学生应理解锁与状态的关系，不要求手写 `swtch.S`。
+不重写 VirtIO 驱动，不引入通用延迟写回策略。链表移动位置按本分支 README 的 hit、miss、put 三类规定分别核对，不套用其他操作系统的缓存算法。
 
 ## 3. 小组需要补全的 Spec 决策
 
 只修改本节的六个“学生填写”区域，保留问题和其他章节。每题可用 3–6 条短句、小表或箭头图作答，不设字数下限；复杂问题按下面子问题分点写，不必凑成一大段。写清处理条件、结果和理由，并在第二个填写区选一个相关失败现象及验证方法；无需每个子问题另做一份测试。
 
-### D1：最小状态机
+### D1：一次 block I/O 的完成路径
 
 **问题：**
 
-1. 画出规定的七条状态转换：`UNUSED→RUNNABLE→RUNNING`、`RUNNING→RUNNABLE/SLEEPING/ZOMBIE`、`SLEEPING→RUNNABLE`、`ZOMBIE→UNUSED`。
-2. 给每条箭头标一个触发函数或事件，并说明一个不能发生的调度选择。
-3. 解释每个 PCB 为什么必须使用唯一且已映射的 `KSTACK(i)`。
-
-**本组决策（学生填写，可使用 Mermaid 或文字箭头）：**
-
-1. UNUSED → RUNNABLE：proc_make_first 或 proc_fork 完成进程初始化。
-2. RUNNABLE → RUNNING：proc_scheduler 选中进程并切换执行。
-3. RUNNING → RUNNABLE：proc_yield 主动或因时钟中断让出 CPU。
-4. RUNNING → SLEEPING：proc_sleep 等待资源或条件。
-5. SLEEPING → RUNNABLE：proc_wakeup 唤醒等待进程。
-6. RUNNING → ZOMBIE：proc_exit 记录退出状态，等待回收。
-7. ZOMBIE → UNUSED：父进程通过 proc_wait 调用 proc_free 回收资源。
-调度器只能选择 RUNNABLE 进程，不能调度 ZOMBIE。每个 PCB 必须拥有独立且已映射的 KSTACK(i)，避免进程切换时内核栈内容相互覆盖。
-
-**非法转换、失败现象与验证方法（学生填写）：**
-
-若两个 CPU 同时调度同一进程，可能导致上下文损坏。通过官方测试 2 检查各层输出次数是否分别为 1、2、4，并结合调度日志确认同一进程未被两个 CPU 同时执行。
-
-### D2：fork/exit/wait
-
-**问题：**
-
-1. 写出 fork 成功时父、子的返回值，并说明哪些用户资源不能直接共享。
-2. 用三行分别说明 wait 遇到“有僵尸”“有子但未退出”“没有子”时的处理。
-3. 解释为什么 exit 后先保留 ZOMBIE；父进程先退出时，其子进程由谁负责回收。
+1. 从一次 block 读取或写入开始，写出请求、等待、中断处理、唤醒的先后关系。
+2. 说明 buffer 睡眠锁与缓存全局自旋锁分别保护什么，以及哪里不能一直持有全局自旋锁。
+3. 解释为什么 main 早期不能直接读取 superblock。
 
 **本组决策（学生填写）：**
 
-1. fork 成功时父进程返回子进程 PID，子进程返回 0。子进程独立拥有页表、用户物理页、trapframe、内核栈及 mmap 链表，并继承堆栈边界等信息。
-2. wait 分三种情况处理：
-| 情况 | 处理方式 |
-|---|---|
-| 有僵尸子进程 | 保存 PID 和退出码，按需写回退出码，回收资源并返回 PID |
-| 有子进程但均未退出 | 阻塞等待，唤醒后重新检查 |
-| 没有子进程 | 返回 -1 |
-3. wait(0) 忽略退出码，仍正常回收子进程。
-4. exit 保留 ZOMBIE 状态，供父进程获取退出信息并安全回收资源，避免释放自身仍在使用的执行上下文。父进程先退出时，其所有子进程（包括僵尸进程）均交由 proczero 接管。
+> 在此填写。
 
-**资源归属、失败现象与验证方法（学生填写）：**
+**时序、失败现象与验证方法（学生填写）：**
 
-若父子进程共享用户物理页，子进程修改数据会影响父进程。通过官方测试 3 验证内存复制与退出码传递，另让子进程修改用户变量，父进程在 wait 返回后检查原值是否保持不变。
+> 在此填写。
 
-### D3：sleep/wakeup
+### D2：buffer cache 的状态与复用
 
 **问题：**
 
-1. 说明 `sleep_space` 的含义，分别指出 wait、sys_sleep、睡眠锁在等待什么对象。
-2. 用三步描述一次“检查条件后、正式入睡前发生唤醒”的错误时序。
-3. 说明持锁进入睡眠、恢复后重查条件的必要性；不要求手写完整锁交接代码。
+1. 分行写出 active hit、inactive hit、miss、put 后引用归零时的引用和链表变化。
+2. 对照 README 标明各情况移动到哪一端；不要把所有情况统一写成“移到队首”。
+3. 给出允许 `buffer_freemem` 释放数据页的条件，以及一个不能复用的例子。
 
 **本组决策（学生填写）：**
 
-1. sleep_space 是等待对象的标识，proc_wakeup 根据该标识唤醒对应进程。
-2. wait 以父进程自身的 PCB 地址为等待通道，等待子进程退出；sys_sleep 以 &sys_timer 为等待通道，等待指定 tick 数；睡眠锁以锁对象地址为等待通道，等待锁释放。
-3. 丢失唤醒的错误时序：
-   - 进程 A 检查条件未满足，提前释放条件锁。
-   - 进程 B 改变条件并执行唤醒，此时 A 尚未睡眠。
-   - 进程 A 随后进入睡眠，错过此次唤醒。
-4. 持条件锁进入 proc_sleep，先获取进程锁再释放条件锁，登记等待对象并设置 SLEEPING 后切出。恢复执行后重新持有条件锁，循环检查条件，防止丢失唤醒或资源已被其他进程获取。
+> 在此填写。
 
-**丢失唤醒风险与验证方法（学生填写）：**
+**锁、边界与验证方法（学生填写）：**
 
-若条件检查与进入睡眠之间存在未受锁保护的间隙，进程可能错过唤醒并永久阻塞。通过反复运行官方测试 4 检查父子进程能否正常完成，并记录睡眠前后的 ticks，确认差值不少于 30。
+> 在此填写。
 
-你可以让 AI 写状态切换代码，但必须用 D1–D3 审查：不能调度 ZOMBIE、不能让 exit 的进程自行释放仍在使用的上下文、不能在检查条件和进入睡眠之间丢失唤醒。
+### D3：bitmap 的资源一致性
+
+**问题：**
+
+1. 说明如何由资源编号定位 bitmap 的 block、字节和 bit。
+2. 写出申请/释放时 bit 的变化以及写回时机；说明最后一块不足整块时只处理哪些 bit。
+3. 给出一个重复释放或越界分配的例子，说明如何拒绝或防止。
+
+**本组决策（学生填写）：**
+
+> 在此填写。
+
+**失败结果与验证方法（学生填写）：**
+
+> 在此填写。
 
 ## 4. 官方测试与提交证据
 
-1. `official-test-1.png`：hello world。
-2. `official-test-2.png`：fork tree。
-3. `official-test-3.png`：fork/exit/wait/mmap 生命周期。
-4. `official-test-4.png`：sleep/wakeup。
+按旧 README 替换 `src/user/initcode.c` 并运行：
 
-自主测试可从以下检查中选一项，不增加提交文件：父子分别改写同一用户变量并检查互不影响；所有孩子回收后再次 wait 应返回 `-1`；用内核 `timer_get_ticks()` 的临时记录确认 sleep 前后差值至少为请求 tick 数；让两个进程争用同一 sleeplock，检查等待者阻塞且临界区互斥。说明它验证 D1/D2/D3 的哪个条件。官方测试 4 中 `wait(0)` 必须成功；仅有输出先后关系不能证明睡满了指定时间，也不能证明睡眠锁正确。
+1. `official-test-1.png`：读入 superblock，显示文件系统布局信息。
+2. `official-test-2.png`：data bitmap 与 inode bitmap 的申请、释放和显示。
+3. `official-test-3.png`：block 写入/读回，以及 buffer cache 的 LRU、put、flush 状态。
+
+自主测试应改变一种资源边界，例如重复获取同一 block、释放后重新申请，或尝试超过有效 bitmap 范围的请求；写清它验证 D1/D2/D3 的哪一项。
 
 ## 5. AI 审查清单
 
-- 是否只从 `RUNNABLE` 状态选择进程？
-- 子进程是否拥有独立页表、trapframe、用户内存和 mmap 链？
-- 父进程回收 ZOMBIE 前，是否保存 pid/exit 状态；`wait(0)` 是否跳过状态写回，无子进程是否返回 `-1`？
-- wait/sleep 是否把等待对象与状态记录在同一临界区？
-- sleeplock 竞争失败时是否通过 `proc_sleep` 阻塞，并在醒来后重查锁状态？
-- 调度时是否仅持当前进程锁，父子/唤醒路径是否使用一致锁序；内核时钟路径是否跳过空进程并恢复 `sepc/sstatus`？
+- 是否在缺少 buffer 睡眠锁时读写 `data`，或在缺少全局锁时改动 `ref`/链表？
+- 是否将仍被引用（`ref > 0`）的 buffer 当作 LRU 牺牲者或释放其 `data`？
+- 磁盘中断是否被 PLIC/内核 trap 正确识别并交给 `virtio_disk_intr`？
+- bitmap 操作是否只扫描一个 block、忽略有效范围，或忘记把修改写回？
+- 是否把会 sleep 的文件系统初始化放进不可睡眠的早期启动路径？
 
 ## 6. AI 实施与调试
 
@@ -160,15 +143,17 @@
 
 | 阶段 | 本轮实现与依赖 | 检查点 |
 |---|---|---|
-| 1. 首进程与调度 | PCB/锁初始化、独立内核栈、alloc、proc_return、sched/scheduler/yield；处理实际会发生的时钟路径 | 官方测试 1 |
-| 2. 阻塞与生命周期 | 把 sleep/wakeup、fork、exit、wait、reparent、资源回收作为相互依赖的一组完成；不能留下空的 sleep 就要求 wait 通过 | 官方测试 2、3 |
-| 3. 计时与睡眠锁 | 接通 timer_wait/update、sys_sleep 与 sleeplock，检查等待对象和锁协议 | 官方测试 4，再回归测试 2、3 |
+| 1. 启动磁盘读写 | 同时完成设备映射、中断分发、buffer 初始化/get/put/读写及 `fs_init`；使用 Lab6 的睡眠与唤醒 | 官方测试 1：能输出 superblock；此时必须已有基本 buffer 功能 |
+| 2. 完整缓存行为 | 补齐并检查 active/inactive hit、miss、LRU、引用及 `buffer_freemem`，接通相关测试系统调用 | 官方测试 3：block 读回和全部缓存状态 |
+| 3. 位图管理 | 在阶段 1、2 的 block 读写之上实现 bitmap 跨块扫描、申请/释放和写回 | 官方测试 2，最后回归三组测试 |
+
+本表对应的官方测试运行顺序为“测试 1 → 测试 3 → 测试 2”；提交截图仍按 README 的官方测试编号命名。测试前按 README 将 `N_BUFFER` 设为 `N_BUFFER_TEST`，否则给定 `buffer_print_info` 会触发断言。
 
 | 现象 | 先查什么 |
 |---|---|
-| wait 永不返回 | parent 关系、ZOMBIE 发布、等待对象与唤醒时序 |
-| 睡眠后 CPU 仍忙转 | 是否真正经过 `proc_sleep/proc_sched` 而非循环查询 |
-| 多进程时随机崩溃 | 内核栈是否独立、私有用户页是否独立、回收时机 |
+| 读取 superblock 卡住 | buffer 是否已实现、是否处于进程上下文、PLIC 分发和 I/O 唤醒 |
+| 缓存状态与示例不一致 | hit/miss/put 对应的链表端点，而非只看数据是否读对 |
+| 分配越界或重复分配 | 最后一块有效 bit 范围、局部索引到全局编号换算、写回 |
 
 ### 6.2 测试失败后怎样修订
 

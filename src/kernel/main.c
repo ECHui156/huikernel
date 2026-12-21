@@ -3,6 +3,7 @@
 #include "mem/mod.h"
 #include "trap/mod.h"
 #include "proc/mod.h"
+#include "fs/mod.h"
 
 // cpu-0完成所有初始化后置1, 两个CPU再各自继续
 volatile static int started = 0;
@@ -23,6 +24,7 @@ int main()
 
         // 初始化 mmap 节点仓库，早于首次节点申请
         mmap_init();
+        virtio_disk_init();
 
         // 初始化进程模块并创建第一个用户进程 proczero
         proc_init();

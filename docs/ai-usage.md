@@ -41,6 +41,7 @@
 | 2026-12-21 | 修复 Lab6 四项代码审查问题：中断 origin、myproc、fork 锁序、睡眠锁读取 | `src/kernel/proc/proc.c`、`src/kernel/lib/cpu.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md` | 阅读 CLAUDE.md、Lab6 README/前置Spec、教师串讲第 16–18 页及源码，检查并修复 proc_sched origin、myproc 中断保护、proc_fork wait_lk、sleeplock_holding 内部锁四处问题 | 在 `proc_sched` 增加中断关闭断言并保存/恢复 `origin`（swtch 后用当前 `mycpu()`）；`myproc` 用 `push_off/pop_off` 包住 `mycpu()->proc` 读取；`proc_fork` 统一先取 `wait_lk`、失败释放、成功在持有子锁时设置 `RUNNABLE` 并保存 PID 后先释放子锁再释放 `wait_lk`；`sleeplock_holding` 用内部自旋锁保护读取 | 已修复并验证，等待人工审查；未提交 | `make clean && make build` 无警告；官方测试 1–4 通过；进入内核后 sleep/wait/proc_yield 的 SIE 对比由基线 0→1 修复为 0→0，sleep ticks=30；进程表满/100轮 fork-exit-wait/reparent/睡眠锁互斥及内核时钟抢占专项 PASS |
 | 2026-12-21 | 整理 Lab6 提交材料、真实运行截图与实验报告 | `docs/lab-6需提交文件/`、`docs/lab-6.md`、`docs/ai-usage.md` | 阅读规范、Lab6 README/前置Spec/提交模板与 Lab5 提交材料，生成四组官方测试、自主测试截图、prompts/reflection/self-test 与实验报告并核实台账提交状态 | 创建提交目录并原样复制前置Spec；编写 prompts、reflection、self-test 与提交模板；在临时副本用 8e7232a 真实运行四组官方测试与 31 子进程进程表满载/回收复用自测，按 Lab5 风格将真实 QEMU 输出渲染为 5 张截图；撰写 docs/lab-6.md；更新 Lab6 历史记录的提交 SHA | 待人工审查；未修改源码，未执行 git add/commit/push；后续按指令提交 `d4b860b` | `cmp` 确认前置Spec副本一致；官方测试 1–4 与自测输出全部符合预期；5 张 PNG 存在且格式正确；报告图片链接全部有效；`git diff --check` 退出 0；源文件无差异 |
 | 2026-12-21 | 审查并修正 Lab6 提交文档中与源码不一致的表述 | `docs/lab-6.md`、`docs/lab-6需提交文件/prompts.md`、`reflection.md`、`tests/self-test.md`、`docs/ai-usage.md` | 阅读规范、源码与已完成的 Lab6 提交材料，逐项核对内核栈、进程锁交接、PID 保存顺序、origin/noff、SIE 观测位置、wait_lk 泄漏后果、测试 3 结论及自测覆盖范围；仅修改五个文档，不修改源码、前置Spec、截图和测试代码输出，不执行 git add/commit/push | 修正实验报告 3.1/4.3/5.3/5.4/6.1/6.2/6.4/7.3/8/9.3/9.4 的相关表述；修正 prompts 第 3 节 PID 顺序并补充初始实现与 8e7232a 后续修复边界；按 push_off 实现修正 reflection 的 origin/noff 与观测位置；修正 self-test 的覆盖范围、mmap/泄漏边界及固定 sleep 与 ZOMBIE 的关系；在台账修正 AI-05 并追加勘误、将 AI-06 关联 d4b860b、新增 AI-07 | 已按审查意见完成最小修改；等待人工审查；未执行 git add/commit/push | `git status --short` 仅显示五个文档修改；`git diff --check` 退出 0；两份前置Spec `cmp` 一致；报告 5 个图片相对路径均存在；未重新运行构建或测试（本轮仅文档修正） |
+| 2026-12-21 | 建立 `lab-7` 分支并合入教师 Lab7 骨架、保留本地 Lab1–6 实现 | `Makefile`、`README.md`、`前置Spec.md`、`src/kernel/fs/`、`src/mkfs/`、`src/kernel/main.c`、`src/kernel/syscall/sysfunc.c`、`docs/ai-usage.md` 等 | 结合 README、Git 历史与 `other/lab6..other/lab7` 差异，对教师分支覆盖后的 51 个路径分类：13 个纯新增保留；38 个已修改按类别 1/2/3 处理；先输出分析报告再执行终端操作与代码合并，并记录台账 | 依据 blob/历史对比：13 个新增保留；23 个类别 1 文件恢复 HEAD（含 `sleeplock.c`、`proc/type.h` 的 `heap_base`）；`main.c` 恢复本地并增加 `fs/mod.h` 与 `virtio_disk_init()`；`sysfunc.c` 恢复本地 10 个实现并追加 11 个 Lab7 系统调用空实现；13 个类别 3 文件保留教师版；教师删除的 4 个 Lab6 文件暂保留本地 | 已按分类执行合并，未执行 git commit/push；等待人工审查 | 类别 1（23 个）与 HEAD 完全一致，类别 3（13 个）与新增（13 个）与 `other/lab7` 一致；`main.c` 仅新增 2 行、`sysfunc.c` 仅追加 11 个 stub；临时副本默认 `make -k build` 因 Lab7 TODO 空实现/未使用告警在 `-Werror` 下失败，加上 `-Wno-error` 后内核链接及 `mkfs/disk.img` 生成成功（`make success`）；`git diff --check` 报告教师导入文件既有尾随空白，未运行 QEMU |
 
 ## 4. 单次协作详细记录模板
 
@@ -379,6 +380,28 @@
   - `cmp -s 前置Spec.md docs/lab-6需提交文件/前置Spec.md`：退出 0，两份文件逐字节一致；
   - 检查 `docs/lab-6.md` 中全部相对图片链接均指向存在的 PNG 文件；本轮未重新运行构建或测试，仅修改文档。
 - **关联**：本记录 `AI-20261221-07`；相关记录 `AI-20261221-06`、`AI-20261221-05`；分支 `lab-6`；基准提交 `d4b860b`；文档 `docs/lab-6.md`、`docs/lab-6需提交文件/prompts.md`、`docs/lab-6需提交文件/reflection.md`、`docs/lab-6需提交文件/tests/self-test.md`、`docs/ai-usage.md`；本轮尚未创建新提交。
+
+### AI-20261221-08 · 2026-12-21 · 建立 lab-7 分支并合入教师 Lab7 骨架
+
+- **版本与范围**：`lab-7` 分支，起点提交 `c4c1ae6`（Lab6 最终提交）；工作区中教师仓库 `other/lab7`（`495cfc1`，含 `8763f76 feat(lab7): publish student skeleton and spec materials`）的 51 个路径已处于暂存状态；本轮按 README、Git 历史与 `other/lab6..other/lab7`、`HEAD` 差异完成分类、恢复与精确增量合并，并更新 `docs/ai-usage.md`。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求以 Git 合并专家身份处理刚拉取的 Lab7 新增/修改文件：先读 README、Git 历史和代码差异，输出分析报告；纯新增保留，已修改文件分为类别 1（恢复本地）、类别 2（本地+精确增量）、类别 3（保留远程）并执行相应操作；最后将本次对话记录到 `docs/ai-usage.md`。用户明确要求先不要直接修改文件。
+- **人工判断与依据**：
+  - 通过 `git status --short`、`git diff --cached --name-status`、`git diff other/lab6 other/lab7`、blob 对比与 `git log` 确认：51 个路径中 13 个纯新增，38 个已修改；教师 Lab7 真正新增内容为 `Makefile` 构建/磁盘配置、`fs/` 与 `mkfs/`、11 个系统调用接口及 `sysfunc.c` 骨架、`main.c` 的 `virtio_disk_init()`、头文件 `fs` 包含与用户测试/文档更新；KVM/PLIC/trap_kernel/proc_return/syscall 分发及 fs 函数体属于后续 Lab7 TODO，不是教师已修改增量。
+  - 类别 1（23 个）：`arch/{method.h,mod.h,type.h}`、`boot/{entry.S,start.c}`、`lib/{cpu.c,method.h,print.c,type.h,uart.c}`、`lock/{sleeplock.c,spinlock.c}`、`mem/{kvm.c,method.h,mmap.c,pmem.c,type.h,uvm.c}`、`proc/{proc.c,type.h}`、`trap/{timer.c,trap_kernel.c,trap_user.c}`。其中 `sleeplock.c` 在教师 Lab7 仍为空 TODO 骨架；`proc/type.h` 教师版本丢失本地 `heap_base` 与 `#include "../lock/type.h"`；这些文件均无真正 Lab7 新逻辑，恢复 `HEAD` 以保留 Lab1–6 已完成实现。
+  - 类别 2（2 个）：`main.c` 恢复本地完整初始化流程后，仅增加 `#include "fs/mod.h"` 与在 `mmap_init()` 后调用 `virtio_disk_init()`；`syscall/sysfunc.c` 恢复本地 10 个已实现系统调用与 `proc/method.h` include（保留 `sys_sleep` 的 `uint64`）、再追加教师 Lab7 的 11 个新系统调用 TODO 骨架（`sys_alloc_block` 至 `sys_flush_buffer`），不采用教师版空实现覆盖本地逻辑和 `uint32 ntick` 注释回退。
+  - 类别 3（13 个）：`Makefile`、`README.md`、`Spec提交模板.md`、`前置Spec.md`、`picture/test-1.png`、`picture/test-2.png`、`proc/mod.h`、`syscall/method.h`、`syscall/mod.h`、`syscall/type.h`、`trap/mod.h`、`user/initcode.c`、`user/syscall_num.h`；本地 `HEAD` 与 `other/lab6` 一致，教师版本为真实 Lab7 更新或新 Spec/测试材料，直接保留。教师相对 Lab6 删除的 `Lab6-新手辅助资料.docx`、`picture/proc_state.jpg`、`picture/test-3.png`、`picture/test-4.png` 未出现在当前暂存状态，保留本地文件未删除。
+- **AI 成果**：
+  - 操作前使用 `git diff --cached --binary` 备份当前暂存教师状态至 `/tmp/huikernel-lab7-teacher-staged-20261221-135135.patch`，并以 `git write-tree` 记录暂存树 `ce9c35fad32639ad5282c2f89e16a64d8a528e53`。
+  - 使用 `git checkout HEAD -- <23 个类别 1 路径>` 恢复本地实现；对类别 2 先执行 `git checkout HEAD -- src/kernel/main.c src/kernel/syscall/sysfunc.c`，再用编辑/脚本补入 Lab7 增量：`main.c` 增加 2 行；`sysfunc.c` 追加 109 行（11 个系统调用空实现及注释，保持 CRLF 行尾）。
+  - 类别 3 与 13 个纯新增文件保持教师 `other/lab7` 内容；`docs/ai-usage.md` 增加本记录并更新汇总表。
+- **人工处置**：按用户要求执行分类与合并操作；未执行 `git add`、`git commit`、`git push`。当前 `git status --short` 中类别 3/新增仍为教师拉取时的暂存状态，`main.c`、`sysfunc.c` 与 `docs/ai-usage.md` 为本轮未暂存修改；等待人工审查后再决定是否提交。
+- **验证**：
+  - 脚本按 blob 与内容核对：类别 1 全部 23 个文件的工作区与暂存区均等于 `HEAD`（mismatches=0）；类别 3 全部 13 个及 13 个新增文件工作区均等于 `other/lab7`；`src/kernel/proc/type.h` 保留 `heap_base` 与 `#include "../lock/type.h"`。
+  - `git diff HEAD --stat`（追加本记录前）显示 28 个路径变化、`1501 insertions(+), 472 deletions(-)`；其中 `main.c` 仅 2 行新增、`sysfunc.c` 仅 109 行追加。
+  - 在独立临时副本中执行默认 `make -k build`：退出码 2，失败原因为 Lab7 新 TODO 空实现（`fs/bitmap.c`、`fs/buf.c`、`fs/fs.c`、`sysfunc.c` 新 stub 的 `-Werror=return-type`/`unused-function`）以及教师 `fs/virtio.c` 当前缺 `proc_sleep`/`proc_wakeup`/`vm_getpte` 声明的隐式声明告警；同一副本以 `-Wno-error` 重新构建退出码 0，内核链接、用户程序与 `mkfs/disk.img` 生成均输出 `===== make success! =====`。
+  - `git -c core.whitespace=cr-at-eol diff --check` 与 `--cached --check` 退出码 2，提示来自教师导入的 `README.md`、`fs/*`、`mkfs/mkfs.h`、`initcode.c`、`syscall_num.h` 及本次复制的 stub 注释行既有尾随空白/EOF 空行；类别 1 恢复内容与 `sysfunc.c` 原实现无新增空白错误。未运行 QEMU 或 Lab7 功能测试（本轮为骨架合入，功能实现尚未开始）。
+- **关联**：本记录 `AI-20261221-08`；相关记录 `AI-20261221-07`、`AI-20261221-06`、`AI-20261221-05`；分支 `lab-7`；基准提交 `c4c1ae6`；教师分支 `other/lab7`；备份补丁 `/tmp/huikernel-lab7-teacher-staged-20261221-135135.patch`；暂存树 `ce9c35fad32639ad5282c2f89e16a64d8a528e53`；文件 `docs/ai-usage.md` 及上述合并文件；本轮尚未创建提交。
 
 ### 记录 N：<任务名称>
 
