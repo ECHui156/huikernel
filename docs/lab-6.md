@@ -28,7 +28,7 @@
 
 - **trapframe（`p->tf`）**：保存用户态进入内核时的通用寄存器、用户 PC（`user_to_kern_epc`）以及返回用户所需的内核页表、内核栈顶、trap 入口和 hartid。`user_vector` 把用户寄存器保存到 trapframe 后切换到内核页表，再进入 `trap_user_handler`。
 - **context（`p->ctx`）**：保存内核执行流之间的续接现场，只有 `ra`、`sp` 与 callee-saved 寄存器 `s0`–`s11`。`swtch` 只负责这些寄存器之间的切换，不保存用户寄存器、不切换页表、也不执行 `sret`。
-- **内核栈（`p->kstack`）**：保存进程在内核中执行时的局部变量和调用链。用户进入内核或内核时钟中断都使用当前进程的内核栈。
+- **内核栈（`p->kstack`）**：保存进程在内核中执行时的局部变量和调用链。用户进程从用户态陷入内核时，`user_vector` 载入 `tf->user_to_kern_sp`（即 `p->kstack + PGSIZE`），使用该进程的独立内核栈；内核态发生中断时，`kernel_vector` 直接在当前 `sp` 上压栈，沿用被打断执行流的当前栈。若中断发生在调度器 `proc_scheduler` 执行期间，当前 CPU 的 `sp` 指向 `boot/entry.S` 启动时为其设置的 `CPU_stack`，此时使用该 CPU 的调度器栈，而不是某个进程的内核栈。
 
 `swtch` 将控制流从调度器的 `cpu->ctx` 切到进程 `p->ctx`（或反向），而 `trap_user_return` 通过 trampoline 恢复用户 trapframe 并执行 `sret`。`proc_return` 是新进程第一次被调度时的内核入口：调度器持有 `p->lk` 切入 `proc_return`，由它释放进程锁后调用 `trap_user_return`。
 
@@ -105,12 +105,13 @@ M-mode 的 `timer_vector` 递增 `mtimecmp` 后触发 S-mode 软件中断；`tra
 
 ### 4.3 `swtch` 与跨进程锁交接
 
-`swtch(context_t *old, context_t *new)` 只保存/恢复 `ra`、`sp`、`s0`–`s11`。调度器选择进程时持有着 `p->lk`：
+`swtch(context_t *old, context_t *new)` 只保存/恢复 `ra`、`sp`、`s0`–`s11`。调度器选择进程时持有 `p->lk` 调用 `swtch(&mycpu()->ctx, &p->ctx)` 切入进程；两个方向的锁交接如下：
 
-1. 进程切出时 `proc_sched()` 持有 `p->lk`，状态已改为 `RUNNABLE`/`SLEEPING`/`ZOMBIE`；
-2. `swtch(&p->ctx, &mycpu()->ctx)` 保存进程内核续接点并回到调度器保存的 `cpu->ctx`；
-3. 调度器在 `swtch` 返回后清空 `mycpu()->proc`，调用 `spinlock_release(&p->lk)` 完成锁交接；
-4. 新进程第一次切入时进入 `proc_return`，由其释放调度器持有的 `p->lk` 并转向用户返回路径。
+1. **调度器切入进程**：
+   - 新进程第一次运行从 `proc_return` 进入，由 `proc_return` 释放调度器持有的 `p->lk`，再转向 `trap_user_return`；
+   - 已有进程恢复执行时从 `proc_sched()` 内的 `swtch()` 返回，仍持有 `p->lk`；`proc_sched()` 返回到 `proc_yield` 或 `proc_sleep` 后由它们释放进程锁。
+2. **进程切回调度器**：进程将状态改为 `RUNNABLE`/`SLEEPING`/`ZOMBIE` 后，`proc_sched()` 在持有 `p->lk`、仅持该锁且中断关闭时调用 `swtch(&p->ctx, &mycpu()->ctx)`，保存进程内核续接点并回到调度器保存的 `cpu->ctx`；调度器的 `swtch` 返回后清空 `mycpu()->proc`，调用 `spinlock_release(&p->lk)` 释放进程锁。
+3. **`proc_exit` 的特殊性**：进程把状态改为 `ZOMBIE` 后调用 `proc_sched()` 切出，进入 `ZOMBIE` 后不会再次恢复执行，因此不会从 `proc_sched()` 返回；其 `p->lk` 在切回调度器后由调度器释放。
 
 ## 5. 实验设计与实现
 
@@ -128,7 +129,7 @@ M-mode 的 `timer_vector` 递增 `mtimecmp` 后触发 S-mode 软件中断；`tra
 
 ### 5.3 调度器和抢占
 
-- **`proc_scheduler`**：每个 CPU 的常驻循环，循环开始调用 `intr_on()`；从 `sched_next[cpuid]` 开始轮转扫描 PCB，获取 PCB 锁并确认 `state == RUNNABLE`，将其改为 `RUNNING`、更新轮转游标、设置 `mycpu()->proc = p`，调用 `swtch(&mycpu()->ctx, &p->ctx)`。进程切回后清空 `mycpu()->proc` 并释放 PCB 锁。
+- **`proc_scheduler`**：每个 CPU 的常驻循环，循环开始调用 `intr_on()`；从 `sched_next[cpuid]` 开始轮转扫描 PCB，获取 PCB 锁并确认 `state == RUNNABLE`，将其改为 `RUNNING`、更新轮转游标、设置 `mycpu()->proc = p`，在持有 PCB 锁的情况下调用 `swtch(&mycpu()->ctx, &p->ctx)` 切入进程。进程切回后清空 `mycpu()->proc` 并释放 PCB 锁。
 - **`proc_sched`**：要求当前进程非空、状态不是 `RUNNING`、持有 `p->lk`、`noff == 1` 且中断关闭；保存切出前的 `mycpu()->origin`，`swtch` 返回后重新调用 `mycpu()` 写回 `origin`。
 - **`proc_yield`**：在 PCB 锁内仅当当前状态为 `RUNNING` 时改为 `RUNNABLE` 并调用 `proc_sched`，返回后释放 PCB 锁。
 - **`myproc`**：使用 `push_off()`/`pop_off()` 包住 `mycpu()->proc` 的读取，避免跨核迁移时读到错误 PCB；`cpu->proc` 在调度器阶段为 `NULL` 时仍安全返回 `NULL`。
@@ -141,7 +142,7 @@ M-mode 的 `timer_vector` 递增 `mtimecmp` 后触发 S-mode 软件中断；`tra
 2. 设置子进程名称与 `parent`，通过 `proc_pgtbl_init` 建立独立用户页表。
 3. 调用 `uvm_copy_pgtbl` 复制 `[USER_BASE, heap_top)` 的代码/数据/堆、已分配用户栈与各 mmap 区域的物理页并保持权限；通过 `proc_copy_mmap` 为子进程重新申请并深拷贝每个 mmap 链表节点。
 4. 继承 `heap_top`、`heap_base`、`ustack_npage`，复制 trapframe 后将 `child->tf->a0 = 0`。
-5. 所有资源与父子关系就绪后才将子进程状态设为 `RUNNABLE`，保存 PID，先释放子进程锁再释放 `wait_lk`，返回子 PID。
+5. 所有资源与父子关系就绪后，在仍持有子进程锁时将状态设为 `RUNNABLE`，随后读取并保存 `child->pid`；再先释放子进程锁、后释放 `wait_lk`，返回子 PID。其他 CPU 的调度器必须取得子进程锁后才能调度该进程，因此不会看到尚未完成初始化或未保存 PID 的子进程。
 
 ### 5.5 exit、wait 与过继
 
@@ -190,7 +191,7 @@ void proc_sched()
 }
 ```
 
-`origin` 与 `noff` 共同决定 `pop_off()` 是否恢复 `SIE`。若不在 `swtch` 前保存 `origin`，调度器重新获取进程锁时会把当前 CPU 的 `origin` 改写为 1，进程恢复后释放进程锁会错误开启中断。`swtch` 返回后重新调用 `mycpu()` 是为了在跨核迁移后写回当前 CPU 的 `cpu_t`。
+`origin` 与 `noff` 共同决定 `pop_off()` 是否恢复 `SIE`。`origin` 只在 `push_off()` 使 `noff` 从 0 变为 1 时记录；调度器循环先执行 `intr_on()`，随后获取进程锁时会把当前 CPU 的 `origin` 改写为 1。若不在 `swtch` 前保存 `origin`，已有进程恢复后由 `proc_yield` 或 `proc_sleep` 释放进程锁时，`pop_off()` 会依据被覆盖的 `origin` 错误开启中断。`swtch` 返回后重新调用 `mycpu()` 是为了在跨核迁移后写回当前 CPU 的 `cpu_t`。
 
 ### 6.2 调度器锁交接与轮转
 
@@ -209,7 +210,7 @@ if (p->state == RUNNABLE)
 spinlock_release(&p->lk);
 ```
 
-调度器在切入进程时持有 `p->lk`；进程第一次运行由 `proc_return` 释放该锁，已有进程从 `proc_sched` 返回后由调度器在 `swtch` 返回处释放该锁。轮转游标保证同一 CPU 在进程让出后优先扫描后续槽位，避免低槽位进程反复占用导致新 `fork` 子进程得不到运行机会。
+调度器持有 `p->lk` 切入进程：首次运行由 `proc_return` 释放进程锁；已有进程再次被调度时从 `proc_sched()` 内的 `swtch()` 返回，仍持有进程锁，随后由 `proc_yield` 或 `proc_sleep` 释放。`proc_exit` 将状态置为 `ZOMBIE` 后切出，不会再次恢复执行。反过来，进程持锁切回调度器后，调度器自身的 `swtch` 调用返回，清空 `mycpu()->proc` 并释放进程锁。轮转游标使下一次扫描从后续槽位开始，避免低槽位进程长期占用 CPU，也避免新 `fork` 子进程长期得不到运行机会。
 
 ### 6.3 `proc_sleep` 的条件锁交接
 
@@ -245,7 +246,7 @@ spinlock_release(&wait_lk);
 return pid;
 ```
 
-`wait_lk` 在 `proc_alloc` 之前获取，`proc_exit`、`proc_wait`、`proc_reparent` 也遵循 `wait_lk → 进程锁` 顺序，避免父子关系路径形成锁环；所有资源初始化完成后才发布 `RUNNABLE`，防止调度器看到半初始化进程。
+`wait_lk` 在 `proc_alloc` 之前获取，`proc_exit`、`proc_wait`、`proc_reparent` 也遵循 `wait_lk → 进程锁` 顺序，避免父子关系路径形成锁环；所有资源初始化完成后才将状态设为 `RUNNABLE`，随后在仍持有子进程锁时读取并保存 `child->pid`，先释放子进程锁、再释放 `wait_lk`。由于其他 CPU 的调度器必须先取得 `child->lk` 才能调度子进程，这一顺序不会暴露半初始化进程。
 
 ## 7. 官方测试及结果分析
 
@@ -294,7 +295,7 @@ level-3!
 
 ### 7.3 测试 3：fork/exit/wait/mmap
 
-测试程序在 fork 前建立 mmap 区域、堆区域，子进程打印三块区域后以退出码 1234 退出；父进程 `wait` 获取退出码后打印子 PID 与 `good boy!`。
+测试程序在 fork 前建立 mmap 区域和堆区域，并准备 `STACK_REGION` 字符串字面量；子进程打印 mmap 内容、堆内容与字符串后以退出码 1234 退出，父进程 `wait` 获取退出码后打印子 PID 与 `good boy!`。
 
 实际输出：
 
@@ -315,7 +316,7 @@ good boy!
 --------test end----------
 ```
 
-结果：子进程成功继承代码、堆、栈、mmap 区域内容；子进程 PID 为 2；退出状态 1234 正确传回父进程，输出 `good boy!`；测试开始与结束标记完整。
+结果：子进程能够正确读取父进程已有的 mmap 区域、堆区域及字符串数据，父进程成功取得子进程 PID（输出 `num = 2`）和退出状态 1234，输出 `good boy!`，测试开始与结束标记完整。其中 `STACK_REGION` 为字符串字面量，仅凭该输出不能断言用户栈数据已完成深拷贝；读取父进程数据也不能单独证明父子进程之间的写入隔离，用户栈数据复制与写入隔离需通过额外测试验证。此前补充测试验证过子进程改写用户变量不影响父进程（见 `docs/ai-usage.md` 的 `AI-20261221-03`），但该结果不属于官方测试 3，也不能替代用户栈数据的专项验证。
 
 ![官方测试 3](lab-6需提交文件/tests/official-test-3.png)
 
@@ -345,7 +346,7 @@ Child exit!
 
 1. 无子进程时 `wait(0)` 返回 `-1`；
 2. 根进程占用一个 PCB 槽位后成功创建 31 个子进程；
-3. 子进程执行 `exit(42)` 后父进程暂不回收，使其以 `ZOMBIE` 状态占用 PCB；
+3. 子进程执行 `exit(42)` 后父进程暂不回收，测试设计希望子进程以 `ZOMBIE` 状态占用 PCB；
 4. 进程表占满时再次 `fork` 返回 `-1`，且不泄漏 `wait_lk`；
 5. 父进程逐个 `wait`，31 个返回 PID 均与创建时记录匹配且退出状态均为 42；
 6. 全部回收后再次 `wait(0)` 返回 `-1`；
@@ -370,7 +371,7 @@ repeat_100_cycles: PASS
 self-test: ALL PASS
 ```
 
-结果：全部检查 PASS，无 panic、无卡死。测试源码、原理说明与结果分析见 `lab-6需提交文件/tests/self-test.md`，截图如下：
+结果：全部检查 PASS，无 panic、无卡死。测试通过 `SYS_sleep(10)` 为子进程提供退出机会，但固定等待 10 ticks 本身不严格保证所有子进程在该时刻均已进入 `ZOMBIE`；额外 `fork` 返回 `-1` 可以验证此时进程表已满。独立复审曾通过临时内核插桩观测到 `full: 31 ZOMBIE children`，该结果属于补充观测，不是本测试程序自身输出，也未加入截图。测试源码、原理说明与结果分析见 `lab-6需提交文件/tests/self-test.md`，截图如下：
 
 ![自主测试](lab-6需提交文件/tests/self-test.png)
 
@@ -392,10 +393,10 @@ self-test: ALL PASS
 | --- | --- | --- |
 | `proc_sched` 未保存/恢复 `origin` | 调度器重新获取进程锁覆盖 `cpu->origin`，进程恢复后 `pop_off` 错误开启 SIE | `swtch` 前保存 `mycpu()->origin`，返回后重新调用 `mycpu()` 写回，并增加中断关闭断言 |
 | `myproc` 未关闭中断 | 读 hartid 与读 `cpus[hartid].proc` 之间可能被抢占/迁移 | 用 `push_off/pop_off` 包住 `mycpu()->proc` 的读取 |
-| `proc_fork` 未统一使用 `wait_lk` | 与 `proc_exit/proc_wait/proc_reparent` 的父子关系锁保护不一致 | 在 `proc_alloc` 前获取 `wait_lk`，失败释放，成功按 `wait_lk → child->lk` 顺序并在发布 `RUNNABLE` 后依次释放 |
+| `proc_fork` 未统一使用 `wait_lk` | 与 `proc_exit/proc_wait/proc_reparent` 的父子关系锁保护不一致 | 在 `proc_alloc` 前获取 `wait_lk`，失败释放；成功按 `wait_lk → child->lk` 顺序完成，先设置 `RUNNABLE` 并在持有子锁时保存 PID，再先释放子锁、后释放 `wait_lk` |
 | `sleeplock_holding` 缺少内部锁 | 直接读 `locked/pid` 存在并发读写风险 | 使用 `lk->lock` 内部自旋锁保护一致性读取 |
 
-其中 `origin` 问题的修复前后观测结果（临时副本插入观测代码）：
+其中 `origin` 问题的修复前后观测结果（临时副本在进入内核后插入观测代码）：
 
 ```text
 修复前（bdae08c）：
@@ -413,7 +414,7 @@ SIE proc_yield: before=0 after=0
 
 ### 9.4 fork 失败路径的锁释放
 
-进程表占满时 `proc_alloc()` 返回 `NULL`。若此时遗漏 `spinlock_release(&wait_lk)`，后续 `proc_wait` 获取 `wait_lk` 会永久自旋。通过自主测试中的 31 个子进程占满进程表后额外 `fork` 返回 `-1`，再执行 31 次 `wait` 与 PCB 复用，验证了失败路径未泄漏锁。
+进程表占满时 `proc_alloc()` 返回 `NULL`。若此时遗漏 `spinlock_release(&wait_lk)`，同一 CPU 后续再次获取 `wait_lk` 时 `spinlock_holding` 为真，会触发 `panic("acquire")`；若执行流运行在其他 CPU，则该 CPU 会在 `spinlock_acquire` 的 `__sync_lock_test_and_set` 循环中持续自旋等待。通过自主测试中的 31 个子进程占满进程表后额外 `fork` 返回 `-1`，再执行 31 次 `wait` 与 PCB 复用，验证了失败路径未泄漏锁。
 
 ## 10. 实验总结与心得
 

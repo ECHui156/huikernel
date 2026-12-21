@@ -38,8 +38,9 @@
 | 2026-12-21 | 审查 Lab6 前置 Spec D1–D3 六处学生填写 | `前置Spec.md`、`docs/ai-usage.md` | 检查用户对 `前置Spec.md` D1、D2、D3 六处“学生填写”区域的回答，并记录本次对话 | 对照 Lab6 前置 Spec 问题、README 与接口约定逐项核对：七条状态转换、fork/exit/wait、sleep/wakeup 与丢失唤醒均整体正确；提出补充 `proc_try_wakeup`/`timer_update` 触发来源、KSTACK 映射理由、明确进程锁交接措辞、增强调度日志验证与修正 D2 表格格式等建议 | 待用户决定是否采纳建议；未修改 `前置Spec.md` | 确认学生改动仅涉及六处填写区；审查为文档核对，未运行测试 |
 | 2026-12-21 | 实现 Lab6 第一、二阶段进程管理与调度 | `src/kernel/proc/proc.c`、`src/kernel/mem/kvm.c`、`src/kernel/trap/trap_kernel.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md` | 根据 README、前置 Spec 等实现第一阶段的首进程、独立内核栈、调度器及抢占逻辑，以及第二阶段的 fork、exit、wait、sleep/wakeup 和资源回收 | 实现 `proc_init/alloc/free/return/make_first/fork/exit/wait/reparent/sleep/wakeup/yield/sched/scheduler`；`kvm_init` 预映射 `N_PROC` 个独立内核栈；时钟中断触发 `proc_yield` 并恢复内核 trap 的 `sepc/sstatus`；实现 `sys_print_str/sys_print_int/sys_getpid/sys_fork/sys_wait/sys_exit`，保留 Lab5 堆/mmap 校验并移除调试输出；调度器改用每 CPU 轮转扫描起点修复低槽位独占问题 | 已实现并验证，等待人工审查；第三阶段 `timer_wait/sys_sleep/sleeplock` 保持未实现 | 临时副本 `make build` 通过；官方测试 1 输出 `proczero: hello world!`；测试 2 输出计数 1/2/4；测试 3 与参考输出一致（child/MAP/HEAP/STACK、parent、num=2、good boy、end）；自测 wait(0)、内存隔离、无子进程返回 -1 及 reparent 回收均 PASS |
 | 2026-12-21 | 实现 Lab6 第三阶段时钟等待、睡眠锁与 sys_sleep | `src/kernel/trap/timer.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md` | 根据 README、前置 Spec 等实现第三阶段的时钟等待、睡眠锁及相关系统调用 | 实现 `timer_wait`（以 `sys_timer` 为通道、`sys_timer.lk` 为条件锁按 tick 差等待并在每次唤醒后重查）、`timer_update` 每 tick 调用 `proc_wakeup(&sys_timer)`，`sys_sleep` 按 `uint64` 提取参数调用 `timer_wait`；实现 `sleeplock_init/holding/acquire/release`（内部自旋锁、`proc_sleep` 阻塞与释放后 `proc_wakeup` 唤醒、循环重查） | 已实现并验证，等待人工审查；未提交 | `make build` 通过；官方测试 4 输出顺序 `Ready to sleep!` → `Ready to exit!` → `Child exit!`，临时记录 sleep 前后 tick 差为 30；回归测试 2 计数 1/2/4、测试 3 与参考输出一致；临时内核测试两进程竞争同一 `sleeplock` 显示持有段不重叠、互斥 PASS |
-| 2026-12-21 | 修复 Lab6 四项代码审查问题：中断 origin、myproc、fork 锁序、睡眠锁读取 | `src/kernel/proc/proc.c`、`src/kernel/lib/cpu.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md` | 阅读 CLAUDE.md、Lab6 README/前置Spec、教师串讲第 16–18 页及源码，检查并修复 proc_sched origin、myproc 中断保护、proc_fork wait_lk、sleeplock_holding 内部锁四处问题 | 在 `proc_sched` 增加中断关闭断言并保存/恢复 `origin`（swtch 后用当前 `mycpu()`）；`myproc` 用 `push_off/pop_off` 包住 `mycpu()->proc` 读取；`proc_fork` 统一先取 `wait_lk`、失败释放、成功先释放子锁再释放 wait_lk；`sleeplock_holding` 用内部自旋锁保护读取 | 已修复并验证，等待人工审查；未提交 | `make clean && make build` 无警告；官方测试 1–4 通过；SIE 对比由基线 sleep/wait/yield 的 0→1 修复为 0→0，sleep ticks=30；进程表满/100轮 fork-exit-wait/reparent/睡眠锁互斥及内核时钟抢占专项 PASS |
-| 2026-12-21 | 整理 Lab6 提交材料、真实运行截图与实验报告 | `docs/lab-6需提交文件/`、`docs/lab-6.md`、`docs/ai-usage.md` | 阅读规范、Lab6 README/前置Spec/提交模板与 Lab5 提交材料，生成四组官方测试、自主测试截图、prompts/reflection/self-test 与实验报告并核实台账提交状态 | 创建提交目录并原样复制前置Spec；编写 prompts、reflection、self-test 与提交模板；在临时副本用 8e7232a 真实运行四组官方测试与 31 子进程进程表满载/回收复用自测，按 Lab5 风格将真实 QEMU 输出渲染为 5 张截图；撰写 docs/lab-6.md；更新 Lab6 历史记录的提交 SHA | 待人工审查；未修改源码，未执行 git add/commit/push | `cmp` 确认前置Spec副本一致；官方测试 1–4 与自测输出全部符合预期；5 张 PNG 存在且格式正确；报告图片链接全部有效；`git diff --check` 退出 0；源文件无差异 |
+| 2026-12-21 | 修复 Lab6 四项代码审查问题：中断 origin、myproc、fork 锁序、睡眠锁读取 | `src/kernel/proc/proc.c`、`src/kernel/lib/cpu.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md` | 阅读 CLAUDE.md、Lab6 README/前置Spec、教师串讲第 16–18 页及源码，检查并修复 proc_sched origin、myproc 中断保护、proc_fork wait_lk、sleeplock_holding 内部锁四处问题 | 在 `proc_sched` 增加中断关闭断言并保存/恢复 `origin`（swtch 后用当前 `mycpu()`）；`myproc` 用 `push_off/pop_off` 包住 `mycpu()->proc` 读取；`proc_fork` 统一先取 `wait_lk`、失败释放、成功在持有子锁时设置 `RUNNABLE` 并保存 PID 后先释放子锁再释放 `wait_lk`；`sleeplock_holding` 用内部自旋锁保护读取 | 已修复并验证，等待人工审查；未提交 | `make clean && make build` 无警告；官方测试 1–4 通过；进入内核后 sleep/wait/proc_yield 的 SIE 对比由基线 0→1 修复为 0→0，sleep ticks=30；进程表满/100轮 fork-exit-wait/reparent/睡眠锁互斥及内核时钟抢占专项 PASS |
+| 2026-12-21 | 整理 Lab6 提交材料、真实运行截图与实验报告 | `docs/lab-6需提交文件/`、`docs/lab-6.md`、`docs/ai-usage.md` | 阅读规范、Lab6 README/前置Spec/提交模板与 Lab5 提交材料，生成四组官方测试、自主测试截图、prompts/reflection/self-test 与实验报告并核实台账提交状态 | 创建提交目录并原样复制前置Spec；编写 prompts、reflection、self-test 与提交模板；在临时副本用 8e7232a 真实运行四组官方测试与 31 子进程进程表满载/回收复用自测，按 Lab5 风格将真实 QEMU 输出渲染为 5 张截图；撰写 docs/lab-6.md；更新 Lab6 历史记录的提交 SHA | 待人工审查；未修改源码，未执行 git add/commit/push；后续按指令提交 `d4b860b` | `cmp` 确认前置Spec副本一致；官方测试 1–4 与自测输出全部符合预期；5 张 PNG 存在且格式正确；报告图片链接全部有效；`git diff --check` 退出 0；源文件无差异 |
+| 2026-12-21 | 审查并修正 Lab6 提交文档中与源码不一致的表述 | `docs/lab-6.md`、`docs/lab-6需提交文件/prompts.md`、`reflection.md`、`tests/self-test.md`、`docs/ai-usage.md` | 阅读规范、源码与已完成的 Lab6 提交材料，逐项核对内核栈、进程锁交接、PID 保存顺序、origin/noff、SIE 观测位置、wait_lk 泄漏后果、测试 3 结论及自测覆盖范围；仅修改五个文档，不修改源码、前置Spec、截图和测试代码输出，不执行 git add/commit/push | 修正实验报告 3.1/4.3/5.3/5.4/6.1/6.2/6.4/7.3/8/9.3/9.4 的相关表述；修正 prompts 第 3 节 PID 顺序并补充初始实现与 8e7232a 后续修复边界；按 push_off 实现修正 reflection 的 origin/noff 与观测位置；修正 self-test 的覆盖范围、mmap/泄漏边界及固定 sleep 与 ZOMBIE 的关系；在台账修正 AI-05 并追加勘误、将 AI-06 关联 d4b860b、新增 AI-07 | 已按审查意见完成最小修改；等待人工审查；未执行 git add/commit/push | `git status --short` 仅显示五个文档修改；`git diff --check` 退出 0；两份前置Spec `cmp` 一致；报告 5 个图片相对路径均存在；未重新运行构建或测试（本轮仅文档修正） |
 
 ## 4. 单次协作详细记录模板
 
@@ -300,13 +301,13 @@
 - **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
 - **场景与输入**：用户提示：“请阅读当前仓库的 CLAUDE.md、相关工作流文件、Lab6 的 README.md、前置Spec.md 及相关源码，在充分理解现有实现后，修复以下四处代码审查发现的问题。”并列出：`proc_sched` 未保存恢复 `origin`、`myproc` 未关闭中断、`proc_fork` 未统一使用 `wait_lk`、`sleeplock_holding` 缺少内部自旋锁保护。
 - **独立审查结论与依据**：四处问题在基准 `bdae08c` 上均仍然存在。
-  - `proc_sched` 切出时直接 `swtch`，恢复后调度器重新获取进程锁会改写 `mycpu()->origin`；调用者随后释放进程锁时 `pop_off` 会依据被覆盖的 `origin` 错误执行 `intr_on()`，导致进入系统调用前的 `SIE=0` 变为 `1`。教师串讲第 16 页也明确要求保存并在恢复后用当前 CPU 的 `mycpu()` 写回 `origin`。
+  - `proc_sched` 切出时直接 `swtch`，恢复后调度器重新获取进程锁会改写 `mycpu()->origin`；调用者随后释放进程锁时 `pop_off` 会依据被覆盖的 `origin` 错误执行 `intr_on()`，导致进程进入内核后原本保持关闭的 `SIE` 被错误打开（观测值为内核内 `0 → 1`，详见本记录末尾勘误及 `AI-20261221-07`）。教师串讲第 16 页也明确要求保存并在恢复后用当前 CPU 的 `mycpu()` 写回 `origin`。
   - `myproc` 直接按 hartid 读取 `cpus[hartid].proc`，若中途发生抢占/迁移可能读到另一 CPU 的 PCB；教师串讲第 17 页示例使用 `push_off()`/`pop_off()` 保护读取。
   - `proc_fork` 建立父子关系时只持有子进程锁，而 `proc_exit`、`proc_wait`、`proc_reparent` 已使用 `wait_lk`，锁保护范围不一致；教师串讲第 18 页要求 `wait_lk` 位于所有进程锁之前，并在 fork 中统一持有。
   - `sleeplock_holding` 未使用 `lk->lock` 就对 `locked/pid` 做一致性判断，存在并发读写风险；当前源码无其他调用方持有内部锁，不会造成重复加锁。
 - **AI 成果**：
   - `src/kernel/proc/proc.c`：
-    - `proc_fork` 在 `proc_alloc()` 之前获取 `wait_lk`；`proc_alloc()` 失败时释放 `wait_lk` 后返回 -1；成功后持 `wait_lk` 与子进程锁完成页表/mmap/trapframe/边界复制，发布 `RUNNABLE` 前记录子 PID，先释放 `child->lk` 再释放 `wait_lk`，保持统一锁序 `wait_lk -> 子进程锁`。
+    - `proc_fork` 在 `proc_alloc()` 之前获取 `wait_lk`；`proc_alloc()` 失败时释放 `wait_lk` 后返回 -1；成功后持 `wait_lk` 与子进程锁完成页表/mmap/trapframe/边界复制，先将 `child->state` 设为 `RUNNABLE`，随后在仍持有子进程锁时执行 `int pid = child->pid` 保存子 PID，再先释放 `child->lk`、后释放 `wait_lk`，保持统一锁序 `wait_lk -> 子进程锁`（2026-12-21 勘误：原记录误写为“发布 `RUNNABLE` 前记录子 PID”，完整说明见本记录末尾勘误及 `AI-20261221-07`）。
     - `proc_sched` 保留原有全部断言，增加 `assert(intr_get() == 0, ...)`；局部变量保存 `saved_origin = mycpu()->origin`，在 `swtch` 返回后重新调用 `mycpu()` 写回 `mycpu()->origin = saved_origin`，不额外调用 `intr_on()`/`intr_off()`。
   - `src/kernel/lib/cpu.c`：`myproc` 改为 `push_off(); proc_t *p = mycpu()->proc; pop_off(); return p;`，保留现场中断状态并支持嵌套关中断；`mycpu/mycpuid` 未修改。
   - `src/kernel/lock/sleeplock.c`：`sleeplock_holding` 使用 `spinlock_acquire(&lk->lock)`/`spinlock_release(&lk->lock)` 保护 `locked` 和 `pid` 的一致性读取；`p == NULL` 时仍返回 `false`。
@@ -319,6 +320,9 @@
   - 内核态抢占专项（临时增加测试系统调用并开启中断执行 5 tick 内核循环）：观测到 `kernel_timer_interrupt pid=1`、`kernel_timer_interrupt pid=2`，两个进程返回 `kpreempt pid=1/2 SIE_after=0`，`kpreempt parent/child: PASS`；临时在 `trap_kernel_handler` 返回前断言 `intr_get() == 0` 未触发。
   - 生命周期与锁专项（临时副本，默认测试入口未改）：`lifecycle_table_100: PASS`（无子进程 wait=-1、31 个子进程占满进程表后 fork=-1、全部回收后继续 fork、100 轮 fork/exit/wait）；`reparent_live_zombie: PASS`（父退出时存活子进程与已 ZOMBIE 子进程均交由 `proczero` 回收）；`sleeplock` 双进程测试输出 request/enter/leave 且无交叉持有，`lock request ... holding=0`、`lock enter ... holding=1`、`lock leave ... holding_before_release=1`、`lock after_release ... holding=0`，互斥 PASS。
   - 所有临时副本及临时测试代码已清理，仓库只保留三处源码修复与 `docs/ai-usage.md` 记录。
+- **后续勘误（2026-12-21 文档审查，见 `AI-20261221-07`）**：
+  - 原记录“发布 `RUNNABLE` 前记录子 PID”不准确。实际 `proc_fork` 依次执行 `child->state = RUNNABLE;`、`int pid = child->pid;`，此间始终持有子进程锁，随后先释放子进程锁再释放 `wait_lk`；其他 CPU 的调度器在取得子进程锁前无法调度该进程，因此实现正确。
+  - 原记录“导致进入系统调用前的 `SIE=0` 变为 `1`”表述不准确。观测位置在进程进入内核之后：分别在 `sys_sleep`、`sys_wait` 的阻塞操作前后以及时钟中断调用 `proc_yield` 前后读取 `intr_get()`，修复前为 `0 → 1`，修复后为 `0 → 0`。
 - **关联**：本记录 `AI-20261221-05`；相关记录 `AI-20261221-04`、`AI-20261221-03`；分支 `lab-6`；文件 `src/kernel/proc/proc.c`、`src/kernel/lib/cpu.c`、`src/kernel/lock/sleeplock.c`、`docs/ai-usage.md`；已提交：8e7232a（lab-6: 修复调度中断状态与进程锁同步问题）。
 
 ### AI-20261221-06 · 2026-12-21 · 整理 Lab6 提交材料、真实运行截图与实验报告
@@ -338,14 +342,43 @@
   - 在临时副本真实编译运行四组官方测试与自主测试，生成 `tests/official-test-1.png`～`official-test-4.png`、`tests/self-test.png` 共 5 张 PNG；输出分别符合 README 预期，且测试 4 输出 `sleep tick diff = 30`。
   - 编写 `docs/lab-6.md`：按前序实验报告风格覆盖实验目标、实验内容、实验原理、PCB/状态机与内核栈、设计与实现、关键代码分析、官方测试、自主测试、问题与解决、实验总结，图片使用相对路径引用本次截图。
   - 更新此前 Lab6 记录的提交状态：`AI-20261220-06 → 8f89725`、`AI-20261221-01 → e893729`、`AI-20261221-02 → a097d0e`、`AI-20261221-03/04 → bdae08c`、`AI-20261221-05 → 8e7232a`。
-- **人工处置**：待人工审查；本轮未执行 `git add`、`git commit`、`git push`，未修改任何源码或教学/提交模板文件。
+- **人工处置**：待人工审查；本轮未执行 `git add`、`git commit`、`git push`，未修改任何源码或教学/提交模板文件；后续按用户指令提交为 `d4b860b`。
 - **验证**：
   - `cmp -s 前置Spec.md docs/lab-6需提交文件/前置Spec.md` 通过，文件完全一致（184 行）。
   - 官方测试 1：`proczero: hello world!`；测试 2：`level-1=1 / level-2=2 / level-3=4`；测试 3：MMAP/HEAP/STACK、`num = 2`、`good boy!`、测试结束标记完整；测试 4：`Ready to sleep!` → `sleep tick diff = 30` → `Ready to exit!` → `Child exit!`。
   - 自主测试：`wait_no_child`、`create_31_children`（`num = 31`）、`fork_when_full`、`wait_reap_children`（`num = 31`）、`wait_after_reap`、`fork_after_reap`、`repeat_100_cycles` 全部 `PASS`，最终 `self-test: ALL PASS`。
   - 5 张 PNG 均为 640 像素宽 RGB PNG；`docs/lab-6.md` 中 5 个相对图片链接全部存在；提交目录文件齐全。
   - `git status --short` 仅显示 `docs/ai-usage.md` 修改及 `docs/lab-6.md`、`docs/lab-6需提交文件/` 新增；`git diff --check` 退出 0，无源文件差异；临时测试副本已清理。
-- **关联**：本记录 `AI-20261221-06`；相关记录 `AI-20261221-05`、`AI-20261221-04`、`AI-20261221-03`；分支 `lab-6`；目录 `docs/lab-6需提交文件/`；文档 `docs/lab-6需提交文件/prompts.md`、`reflection.md`、`tests/self-test.md`、`docs/lab-6.md`、`docs/ai-usage.md`；提交尚未创建。
+- **关联**：本记录 `AI-20261221-06`；相关记录 `AI-20261221-05`、`AI-20261221-04`、`AI-20261221-03`；分支 `lab-6`；目录 `docs/lab-6需提交文件/`；文档 `docs/lab-6需提交文件/prompts.md`、`reflection.md`、`tests/self-test.md`、`docs/lab-6.md`、`docs/ai-usage.md`；已提交：d4b860b（lab-6: 补充提交材料与实验报告）。
+
+### AI-20261221-07 · 2026-12-21 · 审查并修正 Lab6 提交文档表述
+
+- **版本与范围**：`lab-6` 分支，审查基准提交 `d4b860b`；仅修改 `docs/lab-6.md`、`docs/lab-6需提交文件/prompts.md`、`docs/lab-6需提交文件/reflection.md`、`docs/lab-6需提交文件/tests/self-test.md`、`docs/ai-usage.md`，不修改 `src/`、两份 `前置Spec.md`、`Spec提交模板.md`、PNG 截图及 Lab1–Lab5 材料。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求阅读 `CLAUDE.md`、Lab6 `README.md`、`前置Spec.md`、`Spec提交模板.md`、实际源码和已完成提交材料，逐项核对最终审查发现的文档表述错误；不得修改源码、前置Spec、图片、测试代码/输出，不运行不必要的构建或测试，不执行 `git add`、`git commit`、`git push`，等待人工审查。用户逐项要求核对：内核栈描述、进程锁交接方向、测试 3 的 `STACK_REGION` 含义、`wait_lk` 泄漏后果、`prompts.md` PID 保存顺序与历史准确性、`reflection.md` 中断状态观测位置与 `origin`/`noff` 说明、`self-test.md` 覆盖范围与固定 `sleep` 等待的 ZOMBIE 结论，并要求更新台账。
+- **人工判断与依据**：对照源码确认审查意见成立。
+  - `boot/entry.S` 为每个 CPU 设置 `CPU_stack`；`trap/trap_user.c` 的 `trap_user_return` 设置 `tf->user_to_kern_sp = p->kstack + PGSIZE`，`trap/trampoline.S` 的 `user_vector` 载入该栈；`trap/trap.S` 的 `kernel_vector` 在当前 `sp` 上保存寄存器。因此用户进程陷入内核使用该进程独立内核栈，内核态中断沿用被打断执行流的当前栈，调度器执行期间中断使用当前 CPU 的调度器栈 `CPU_stack`。
+  - `proc/proc.c` 中 `proc_scheduler` 持有 `p->lk` 切入进程；新进程经 `proc_return` 释放该锁，已有进程从 `proc_sched()` 内 `swtch()` 恢复后仍持锁并由 `proc_yield`/`proc_sleep` 释放；进程持锁切回调度器后由调度器清空 `mycpu()->proc` 并释放进程锁；`proc_exit` 进入 `ZOMBIE` 后不再恢复执行。
+  - `proc_fork` 实际顺序为 `child->state = RUNNABLE; int pid = child->pid; spinlock_release(&child->lk); spinlock_release(&wait_lk);`，设置 `RUNNABLE` 后仍持有子进程锁，其他 CPU 的调度器无法在保存 PID 前取得该锁，源码无需修改；原 `prompts.md` 与 `AI-20261221-05` 中“发布 `RUNNABLE` 前保存/记录 PID”的表述不准确。
+  - `lock/spinlock.c` 的 `spinlock_acquire` 在 `spinlock_holding` 为真时触发 `panic("acquire")`，否则在 `__sync_lock_test_and_set` 循环上等待；因此遗漏释放 `wait_lk` 时，同核再次获取会 panic，其他核会持续自旋。
+  - `lock/spinlock.c` 的 `push_off` 仅在 `cpu->noff == 0` 时把 `old` 记录到 `cpu->origin`，后续嵌套加锁只增加 `noff`。`proc_yield` 获取进程锁时从 `noff=0` 进入关中断区域；`proc_sleep` 已持条件锁、`proc_exit` 已持 `wait_lk`，获取 `p->lk` 均为嵌套加锁；三条路径调用 `proc_sched` 前均满足仅持进程锁、`noff==1`、中断关闭；`proc_sched` 在 `swtch` 前保存 `origin`，恢复后重新调用 `mycpu()` 写回当前 CPU。中断状态观测发生在进入内核之后，而非用户态执行 `ecall` 之前。
+  - 官方测试 3 的 `str3 = "STACK_REGION\n\n"` 为局部指针变量，指向字符串字面量，不能证明用户栈数据深拷贝或父子写入隔离；此前补充测试仅验证子进程改写用户变量不影响父进程（`AI-20261221-03` 记录），不属于官方测试 3。
+  - 自主测试未主动申请 mmap 区域；固定 `SYS_sleep(10)` 只提供退出机会，不能严格保证该时刻所有子进程均为 `ZOMBIE`。独立外部复审通过临时内核插桩观测到 `full: 31 ZOMBIE children`，仅作为补充观测记录，不写成测试程序自身输出或截图内容。
+- **AI 成果**：
+  - `docs/lab-6.md`：修正 3.1 内核栈、4.3/5.3/6.2/6.4 锁交接与 PID 保存顺序、6.1 `origin` 说明、7.3 测试 3 分析（区分官方测试与补充测试）、8 自测 ZOMBIE 说明、9.3/9.4 `wait_lk` 泄漏后果；保留章节编号、图片链接和实际输出。
+  - `docs/lab-6需提交文件/prompts.md`：修正第 3 节 `proc_fork` PID 顺序，在第 1、2 节补充初始实现与 `8e7232a` 后续修复的边界，将第 1 节补充验证表述限定为已记录的“子进程改写用户变量不影响父进程”。
+  - `docs/lab-6需提交文件/reflection.md`：修正观测位置为进入内核后的 `sys_sleep`/`sys_wait` 阻塞操作及 `proc_yield` 前后；按 `push_off` 实现说明 `origin` 仅在 `noff` 由 0 增至 1 时记录、三条路径的嵌套加锁与调用 `proc_sched` 前约束，保留 `bdae08c → 8e7232a` 主线及真实观测数据（0 → 1 / 0 → 0、30 ticks）。
+  - `docs/lab-6需提交文件/tests/self-test.md`：修正 `wait_lk` 泄漏后果、测试覆盖范围与 mmap/泄漏表述、固定 `sleep` 与 ZOMBIE 的关系、100 轮结果边界；测试代码、实际输出、PASS/FAIL 判断与截图未改动。
+  - `docs/ai-usage.md`：修正 `AI-20261221-05` 中 PID 顺序及 SIE 观测位置表述并追加勘误说明；将 `AI-20261221-06` 关联为 `d4b860b`；新增本记录。
+- **人工处置**：按用户审查意见完成最小必要文档修改；未修改源码、前置Spec、图片、测试代码/输出，未执行 `git add`、`git commit`、`git push`；等待人工审查。
+- **验证**：
+  - `git status --short`：仅显示上述五个文档的修改；
+  - `git diff --stat`：仅五个文档文件有变更；
+  - `git diff --check`：退出 0，无空白错误；
+  - `git diff --name-only`：仅包含上述五个文档路径，无 `src/`、`前置Spec.md`、`*.png` 变更；
+  - `cmp -s 前置Spec.md docs/lab-6需提交文件/前置Spec.md`：退出 0，两份文件逐字节一致；
+  - 检查 `docs/lab-6.md` 中全部相对图片链接均指向存在的 PNG 文件；本轮未重新运行构建或测试，仅修改文档。
+- **关联**：本记录 `AI-20261221-07`；相关记录 `AI-20261221-06`、`AI-20261221-05`；分支 `lab-6`；基准提交 `d4b860b`；文档 `docs/lab-6.md`、`docs/lab-6需提交文件/prompts.md`、`docs/lab-6需提交文件/reflection.md`、`docs/lab-6需提交文件/tests/self-test.md`、`docs/ai-usage.md`；本轮尚未创建新提交。
 
 ### 记录 N：<任务名称>
 
