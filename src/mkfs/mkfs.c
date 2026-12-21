@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <unistd.h>
+#include <sys/types.h>
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
@@ -34,7 +35,8 @@ unsigned int xint(unsigned int x)
 // buf -> block
 void block_write(unsigned int block_num, void *buf)
 {
-    if(lseek(disk_fd, BLOCK_SIZE * block_num, 0) != BLOCK_SIZE * block_num) {
+    off_t offset = (off_t)block_num * BLOCK_SIZE;
+    if(lseek(disk_fd, offset, 0) != offset) {
         perror("lsek");
         exit(1);
     }
@@ -47,7 +49,8 @@ void block_write(unsigned int block_num, void *buf)
 // block -> buf
 void block_read(unsigned int block_num, void *buf)
 {
-    if(lseek(disk_fd, BLOCK_SIZE * block_num, 0) != BLOCK_SIZE * block_num) {
+    off_t offset = (off_t)block_num * BLOCK_SIZE;
+    if(lseek(disk_fd, offset, 0) != offset) {
         perror("lsek");
         exit(1);
     }
