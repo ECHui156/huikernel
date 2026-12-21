@@ -46,6 +46,34 @@ static uint32 buffer_index(buffer_t *buf)
     return (uint32)((buffer_node_t *)buf - buf_cache);
 }
 
+/* 检查指针是否指向buf_cache中的合法buffer节点 */
+static bool buffer_valid_ptr(buffer_t *buf)
+{
+    if (buf == NULL)
+        return false;
+
+    uint64 addr = (uint64)buf;
+    uint64 base = (uint64)&buf_cache[0].buf;
+    uint64 stride = sizeof(buffer_node_t);
+    if (addr < base || addr >= base + stride * N_BUFFER)
+        return false;
+    return (addr - base) % stride == 0;
+}
+
+/* 检查buffer地址合法、当前进程持有其睡眠锁且处于活跃引用状态 */
+bool buffer_is_held(buffer_t *buf)
+{
+    if (!buffer_valid_ptr(buf))
+        return false;
+    if (!sleeplock_holding(&buf->slk))
+        return false;
+
+    spinlock_acquire(&lk_buf_cache);
+    bool held = (buf->ref > 0 && buf->block_num != BLOCK_NUM_UNUSED);
+    spinlock_release(&lk_buf_cache);
+    return held;
+}
+
 /*
 	buffer系统初始化：
 	1. 初始化全局的lk_buf_cache + buf_head_active + buf_head_inactive
@@ -123,7 +151,11 @@ buffer_t* buffer_get(uint32 block_num)
     // 3. 未命中: 取不活跃链表尾 head->prev, 更新块号并移至活跃链表尾 head->prev
     if (!hit) {
         node = buf_head_inactive.prev;
-        assert(node != &buf_head_inactive, "buffer_get: no free buffer");
+        if (node == &buf_head_inactive) {
+            // 没有空闲buffer属于可恢复的资源耗尽, 不修改原有活跃链表
+            spinlock_release(&lk_buf_cache);
+            return NULL;
+        }
         assert(node->buf.ref == 0, "buffer_get: inactive buffer ref != 0");
         node->buf.block_num = block_num;
         node->buf.ref = 1;

@@ -45,6 +45,8 @@
 | 2026-12-22 | 审查 Lab7 `前置Spec.md` D1–D3 六处学生填写 | `前置Spec.md`、`docs/ai-usage.md` | 检查 Lab7 `前置Spec.md` 中 D1–D3 六个学生填写区域的答案是否准确，并将本次对话记录在 `docs/ai-usage.md` | 对照 README、`fs/`、`mkfs/` 源码与接口约定核对：D1 的 I/O 完成路径、睡眠锁/全局自旋锁分工及 `proc_return` 调用 `fs_init` 的时机正确；D2 的 active hit、inactive hit、miss、put 的引用与链表端点及 `buffer_freemem` 条件正确；D3 的 bitmap 编号换算、位操作、写回与重复释放验证正确；发现第 111 行多出重复“D3：bitmap 的资源一致性”文字，并建议补充分配/释放路径的写回与 `buffer_put`、有效位数边界及官方测试验证标准 | 仅审查并记录，未修改 `前置Spec.md`；等待用户决定是否完善文字 | 逐行对照 `前置Spec.md`、`README.md`、`src/kernel/fs/bitmap.c`、`buf.c`、`fs.c`、`src/mkfs/mkfs.c`；`git diff --cached -- 前置Spec.md` 仅包含用户六处填写及一行多余文字；本轮未运行构建或测试 |
 | 2026-12-22 | 实现 Lab7 阶段 1/2：磁盘、基础 buffer、superblock 与完整 LRU/内存回收/系统调用 | `src/kernel/mem/kvm.c`、`trap/plic.c`、`trap/trap_kernel.c`、`proc/proc.c`、`fs/{mod.h,fs.c,buf.c,bitmap.c}`、`syscall/{syscall.c,sysfunc.c}`、`docs/ai-usage.md` | 根据 README、前置 Spec 等完成第一阶段磁盘映射、中断、基础 buffer、superblock 初始化并通过官方测试 1；第二阶段完整 LRU 缓存管理、内存回收和相关系统调用并通过官方测试 3 | 完成 `vm_getpte(NULL)` 内核页表回退与 VirtIO 映射、PLIC/trap 磁盘中断分发、`proc_return` 中仅 proczero 调用 `fs_init`、`fs_init` 读取并校验 superblock、`buffer_init/get/put/read/write/freemem` LRU 实现与 `buf_valid` 加载状态；实现 `sys_get_block/read_block/write_block/put_block/show_buffer/flush_buffer` 并在 `syscall.c` 注册；补齐 `fs/mod.h` 所需声明；阶段 3 bitmap 与 `sys_alloc_*`/`sys_show_*` 暂保留编译安全的 TODO 占位 | 已实现并验证，等待人工审查；未执行 git add/commit/push | 临时副本默认 `-Werror` 构建成功；官方测试 1 输出完整 `disk layout information` 及 `hello, world!`；临时将 `N_BUFFER` 设为 `N_BUFFER_TEST` 并替换 test-3 后构建成功，输出 state-1～state-6 全部链表顺序、引用、页地址与 `ABCDEFGH` 读回结果均与参考图一致 |
 | 2026-12-22 | 实现 Lab7 阶段 3：bitmap 分配、释放与持久化 | `src/kernel/fs/bitmap.c`、`src/kernel/syscall/{syscall.c,sysfunc.c}`、`docs/ai-usage.md` | 继续完成 bitmap 分配、释放与持久化，通过官方测试 2 | 实现 `bitmap_search_and_set`/`bitmap_clear`（多块扫描、最后一块有效位、置位/清零后 `buffer_write` 写回、重复释放不写回）、`bitmap_alloc_block`/`bitmap_alloc_inode`（返回全局编号、无空闲返回 `(uint32)-1`）、`bitmap_free_block`/`bitmap_free_inode`（范围校验与全局编号换算）；`syscall.c` 注册 `SYS_alloc_block`～`SYS_show_bitmap`；`sysfunc.c` 实现 5 个 bitmap 系统调用（含 `choose_bitmap` 0→data、1→inode 的映射）；回归测试 1、3 保持通过 | 已实现并验证，等待人工审查；未执行 git add/commit/push | 临时副本按 README 将 `N_BUFFER` 设为 `N_BUFFER_TEST` 并替换 test-2 后 clean `make -s build` 成功；官方测试 2 输出 data bitmap `1067`～`1086`、释放偶数块后剩 `1068`～`1086` 偶数、全部释放后 `over!`，inode bitmap `0`～`19`、释放后 `over!`，与 `picture/test-2.png` 一致；回归官方测试 1 与测试 3 输出保持正确 |
+| 2026-12-22 | 修复 Lab7 官方测试 3 不同编译器栈布局下的用户栈按需扩栈 panic | `src/kernel/mem/uvm.c`、`docs/ai-usage.md` | 检查并修复官方测试 3 在 GCC 14.2 下 `uvm_copyout: user page not mapped` 问题；先独立核实原因、输出根因/方案/影响分析，再实施最小修复并验证官方测试与栈/进程复制回归 | 增加 `uvm_copy_pte` 供 `uvm_copyin`/`uvm_copyout` 复用：仅当前进程 `RUNNING` 且 `myproc()->pgtbl == pgtbl` 时，将合法未映射用户栈页交给已有 `uvm_ustack_grow` 扩展并更新 `p->ustack_npage`；加固 `uvm_ustack_grow` 的 pgtbl、最大栈页数、地址区间与新页数检查；保留权限断言和非法地址拒绝；`sys_read_block`/`sys_write_block` 统一经 copyin/copyout 生效 | 已实现并验证，等待人工审查；未执行 git add/commit/push | 基线临时副本复现 `panic! uvm_copyout: user page not mapped`；修复后 GCC 11.4 临时副本 clean build 成功，官方测试 1/3/2 均通过（test3 state-1～6 与 ABCDEFGH 正常）；自定义跨页栈回归 `stack_copy_regression: PASS`（copyout/copyin 扩栈及 fork 后 `ustack_npage`/页表一致）；Lab5 用户栈多页扩展 1→4 PASS；Lab6 测试 3 `good boy!` PASS；GCC 12/14 不可用，未声称执行 |
+| 2026-12-22 | 修复 Lab7 buffer 获取失败路径与 buffer 参数校验 | `src/kernel/fs/buf.c`、`src/kernel/fs/bitmap.c`、`src/kernel/fs/fs.c`、`src/kernel/fs/method.h`、`src/kernel/syscall/sysfunc.c`、`docs/ai-usage.md` | 审查并修复 `buffer_get` 无空闲 buffer 时 assert panic 与 `sys_get_block` 期望返回 `-1` 不一致的问题；检查块号范围、全部 `buffer_get` 调用者、`sys_put/read/write_block` 对 buffer 指针/引用/睡眠锁归属校验，并在临时副本做边界与官方回归测试 | `buffer_get` 在无空闲节点时释放 `lk_buf_cache` 返回 `NULL`，保留 inactive 节点 `ref==0` 与非法 `BLOCK_NUM_UNUSED` 断言；`sys_get_block` 增加 `block_num >= sb.total_blocks` 范围校验（允许 block 0 及其他合法非 data region 块）并保持失败返回 `(uint64)-1`；`fs_init`/`bitmap_search_and_set`/`bitmap_clear`/`bitmap_print` 均增加 `buffer_get` 空指针处理；新增 `buffer_is_held` 校验地址属于 `buf_cache`、当前进程持有睡眠锁且 buffer 处于活跃引用状态，`sys_put_block`/`sys_read_block`/`sys_write_block` 对非法或无效 buffer 返回 `-1`，保留内部 `buffer_put/buffer_read/buffer_write` 断言 | 已实现并验证，等待人工审查；未执行 git add/commit/push | 临时副本 `N_BUFFER=N_BUFFER_TEST` 自定义测试 `buffer_failure_test: PASS`：连续持有 8 个 buffer 后第 9 个未缓存块返回 -1 且原 8 个 active 状态保持，归还后可复用，活跃 buffer 在 flush 后仍可读，块号 0/1/1066 合法且 `total_blocks`/`0xffffffff` 返回 -1，非法/已释放 buffer 指针的 put/read/write 返回 -1；官方测试 1/3/2 clean build 通过，test3 state-1～state-6 与 ABCDEFGH 正常 |
 
 ## 4. 单次协作详细记录模板
 
@@ -457,6 +459,62 @@
   - 回归测试 1（默认 `N_BUFFER` 与 test-1）输出完整 superblock 布局与 `hello, world!`；回归测试 3（临时 `N_BUFFER_TEST` 与 test-3）state-1～state-6 及 `write data: ABCDEFGH` / `read data: ABCDEFGH` 保持与参考图一致。
   - 临时副本与日志已清理；正式仓库未修改 `N_BUFFER` 默认值、`initcode.c` 或测试图片。
 - **关联**：本记录 `AI-20261222-03`；相关记录 `AI-20261222-02`、`AI-20261222-01`；分支 `lab-7`；基准提交 `a9ca10e`；文件 `src/kernel/fs/bitmap.c`、`src/kernel/syscall/syscall.c`、`src/kernel/syscall/sysfunc.c`、`docs/ai-usage.md`；本轮尚未创建提交。
+
+### AI-20261222-04 · 2026-12-22 · 修复 Lab7 测试 3 内核拷贝触发用户栈扩栈问题
+
+- **版本与范围**：`lab-7` 分支，当前提交 `8d65597`；针对官方测试 3 在 GCC 14.2 下稳定出现 `panic! uvm_copyout: user page not mapped` 的问题，检查 `src/kernel/mem/uvm.c`、`src/kernel/mem/kvm.c`、`src/kernel/trap/trap_user.c`、`src/kernel/proc/proc.c`、`src/kernel/syscall/sysfunc.c`、相关头文件及 `src/user/initcode.c` 后，仅修改 `src/kernel/mem/uvm.c` 并更新本台账。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户提示：“请检查并修复 HuiKernel Lab7 官方测试 3 在不同 GCC 版本下可能触发的用户栈按需扩展问题……先输出根因分析、修改方案及影响范围，再直接实施最小修复并验证，无需等待我的确认。”并要求不得修改官方测试/预期输出、不得提前初始化 tmp/增加固定初始栈页数/修改编译优化或编译器、不得删除断言或关闭 `-Werror`，不得执行 Git 提交操作。
+- **人工判断与依据**：
+  - 独立核实原因：初始用户栈仅映射 `[TRAPFRAME - PGSIZE, TRAPFRAME)`；`uvm_copyin`/`uvm_copyout` 直接调用 `vm_getpte(pgtbl, page_va, false)`，未映射即触发断言；`uvm_ustack_grow` 此前只在 `trap_user_handler` 的用户态缺页分支被调用。诊断地址 `0x3fffffbff0` 与 `old_bottom = TRAPFRAME - 2*PGSIZE = 0x3fffffc000` 对应 `p->ustack_npage == 2` 时目标位于合法未映射栈页 `[TRAPFRAME - 3*PGSIZE, TRAPFRAME - 2*PGSIZE)`。
+  - 基线复现：在未修改源码的临时副本中替换用户测试，使用 `SYS_read_block` 向 `TRAPFRAME - 2*PGSIZE` 的合法未映射栈页拷贝 4096 字节，实际输出 `panic! uvm_copyout: user page not mapped`，与诊断一致。
+  - 全部调用者检查：`uvm_copyin`/`uvm_copyout`/`uvm_copyin_str` 调用点为 `syscall.c arg_str`、`sysfunc.c sys_print_str`、`sysfunc.c sys_read_block`、`sysfunc.c sys_write_block`、`proc.c proc_wait`；均传入当前进程 `p->pgtbl`。`uvm_copy_pgtbl` 使用独立 `copy_range`，不经过 copyin/copyout。修复中要求 `myproc() != NULL && myproc()->pgtbl == pgtbl && p->state == RUNNING` 才允许复用 `uvm_ustack_grow`，避免扩展到其他进程页表或在非运行状态扩栈。
+  - 仅在 PTE 不存在或无效时尝试扩栈；已有映射页的权限错误不触发扩栈，仍由原有 `PTE_U/PTE_R/PTE_W` 断言处理；非法地址（低于 `MMAP_END`、高于或等于旧栈底）由 `uvm_ustack_grow` 返回失败，不当作扩栈请求。
+  - `uvm_ustack_grow` 增加 `pgtbl != NULL`、旧页数不超过 `(TRAPFRAME - MMAP_END) / PGSIZE`（防止乘法下溢/溢出）、`page_va` 上下界及 `new_ustack_npage` 范围检查；保留原有先检查缺失区间全部未映射再分配并映射 `PTE_R | PTE_W | PTE_U` 的流程。
+  - 环境工具链检查：仅有 `riscv64-linux-gnu-gcc 11.4.0`，未安装 GCC 12/GCC 14；不以修改优化等级或编译器规避问题，也不声称已在 GCC 12/14 上通过。GCC 14 诊断路径通过合法未映射栈页的内核拷贝回归测试复现与验证。
+- **AI 成果**：
+  - `src/kernel/mem/uvm.c`：新增静态 `uvm_copy_pte(pgtbl_t, uint64)`，先查询 PTE；仅未映射且当前进程匹配、运行中时调用 `uvm_ustack_grow`，成功则写回 `p->ustack_npage` 并重查 PTE；`uvm_copyin` 与 `uvm_copyout` 改用它；`uvm_ustack_grow` 增加边界与溢出检查。
+  - `sys_read_block` 与 `sys_write_block` 分别使用 `uvm_copyout`/`uvm_copyin`，统一获得该处理，无需单独修改系统调用实现；权限断言保留。
+  - `docs/ai-usage.md`：追加本记录及汇总表行。
+- **人工处置**：按用户要求在输出分析后直接实施最小修复并验证，未修改官方测试代码或预期输出、`initcode.c`、`N_BUFFER` 默认值、Makefile/编译参数、断言或无关代码；未执行 `git add`、`git commit`、`git push`，等待人工审查。
+- **验证**：
+  - 基线复现（临时副本，仅临时测试）：`make -s build` 成功；`SYS_read_block` 写合法未映射栈页输出 `panic! uvm_copyout: user page not mapped`。
+  - 修复后 GCC 11.4 独立临时副本 clean `make -s build` 均成功；官方测试 1 输出完整 superblock 布局与 `hello, world!`；官方测试 3 输出 `state-1`～`state-6`、`write data: ABCDEFGH`、`read data: ABCDEFGH`，无 panic（原有用户栈缺页打印 `ustack_npage: 1 -> 2`、`2 -> 3` 保留）；官方测试 2 输出 data bitmap `1067`～`1086`/偶块释放/全释放与 inode bitmap `0`～`19`/释放结果，均与参考图一致。
+  - 新增用户态回归测试（临时副本）：跨页 `sys_read_block` 向 `TRAPFRAME - 2*PGSIZE` 未映射栈页拷贝并与 `USER_BASE` 页逐字节比较；`sys_write_block` 从 `TRAPFRAME - 3*PGSIZE` 未映射栈页读入并验证写回块全 0；随后 `fork` 子进程验证两个扩展页内容被复制，输出 `stack_copy_regression: PASS`，证明 `p->ustack_npage` 与页表一致。
+  - Lab5 用户栈回归（临时副本）：用户直接写入 `TRAPFRAME - 4*PGSIZE + 123` 触发缺页，输出 `page fault occured!`、`ustack_npage: 1 -> 4`、`lab5_ustack_grow: PASS`。
+  - Lab6 进程内存复制回归（临时副本，官方测试 3）：运行 fork/mmap/heap/wait 测试输出 `child proc: hello!`、`MMAP_REGION`、`HEAP_REGION`、`STACK_REGION`、`parent proc: hello!`、`num = 2`、`good boy!`、结束标记，无 panic。
+  - 所有临时副本/日志已清理；正式仓库仅保留 `src/kernel/mem/uvm.c` 与 `docs/ai-usage.md` 修改；未修改 `N_BUFFER` 默认值或 `src/user/initcode.c`。
+- **关联**：本记录 `AI-20261222-04`；相关记录 `AI-20261222-03`、`AI-20261222-02`；分支 `lab-7`；基准提交 `8d65597`；文件 `src/kernel/mem/uvm.c`、`docs/ai-usage.md`；本轮尚未创建提交。
+
+### AI-20261222-05 · 2026-12-22 · 修复 Lab7 buffer 获取失败路径与参数校验
+
+- **版本与范围**：`lab-7` 分支，当前提交 `8d65597`（工作区保留上一轮尚未提交的 `src/kernel/mem/uvm.c` 修复）；本轮只处理 buffer 获取失败语义、块号范围及 buffer 系统调用参数校验，修改 `src/kernel/fs/buf.c`、`src/kernel/fs/bitmap.c`、`src/kernel/fs/fs.c`、`src/kernel/fs/method.h`、`src/kernel/syscall/sysfunc.c` 与 `docs/ai-usage.md`。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求：“请审查并修复 HuiKernel Lab7 中 buffer 获取失败路径不一致的问题……先分析调用关系、失败语义和修复方案，再直接执行合理的最小修改。”要求处理 8 个 buffer 全活跃时第 9 个未缓存块获取、块号范围（block 0 为合法 superblock，不能把非 data region 块都判非法）、所有 `buffer_get` 调用者空指针检查、释放锁一致性及 buffer 参数校验；不得修改教师测试、预期输出、默认 `N_BUFFER` 或执行 Git 操作。
+- **人工判断与依据**：
+  - `buffer_get` 原代码在 miss 且非活跃链表为空时 `assert(node != &buf_head_inactive)`，与 `sys_get_block` 中 `if (buf == NULL) return -1` 矛盾。判断“无空闲 buffer”属于可恢复资源耗尽：应释放 `lk_buf_cache` 后返回 `NULL`，且返回前不得修改活跃链表、`ref`、`block_num`、`buf_valid`；保留 `assert(node->buf.ref == 0)` 等内部不变量断言和 `block_num != BLOCK_NUM_UNUSED` 参数内部断言。
+  - 块号合法范围为 `0 <= block_num < sb.total_blocks`（block 0 是合法 superblock，inode/bitmap 等非 data region 块也应可用，不能以 `data_firstblock` 为下界）。在 `sys_get_block` 调用 `buffer_get` 前增加上界检查并返回 `(uint64)-1`；`buffer_get` 内部调用者使用来自 `sb` 的已知合法块号，不在其内部重复依赖尚未初始化的 `sb`。
+  - 全部 `buffer_get` 调用者检查：`fs_init` 对 `buffer_get(FS_SB_BLOCK)` 增加 `assert(buf != NULL)` 后使用；`bitmap_search_and_set` 返回 `(uint32)-1`；`bitmap_clear` 直接返回，不尝试写回；`bitmap_print` 输出失败信息并返回；`sys_get_block` 已有 `NULL` 转 `(uint64)-1`。这些失败路径均未取得锁或引用，不会引入空指针解引用或破坏链表/ref/block_num/buf_valid。
+  - `sys_put_block`、`sys_read_block`、`sys_write_block` 审查：原实现直接解引用用户传入 `addr_buf` 并依赖内部断言，无法区分非法地址、未持有睡眠锁或已释放 buffer。新增 `buffer_is_held(buffer_t *buf)`：通过地址范围/步长校验指针属于 `buf_cache` 节点（不先解引用非法指针），通过 `sleeplock_holding` 确认睡眠锁归属当前进程，再在 `lk_buf_cache` 下确认 `ref > 0` 且 `block_num != BLOCK_NUM_UNUSED`；三个系统调用在非法或未持有 buffer 时返回 `(uint64)-1`，正常成功返回值保持 0 或 buffer 地址不变。内部 `buffer_put`/`buffer_read`/`buffer_write` 的断言保留。
+- **AI 成果**：
+  - `src/kernel/fs/buf.c`：新增 `buffer_valid_ptr` 与 `buffer_is_held`；`buffer_get` 无空闲时释放 `lk_buf_cache` 返回 `NULL`；保留 internal assertions。
+  - `src/kernel/fs/method.h`：声明 `bool buffer_is_held(buffer_t *buf);`。
+  - `src/kernel/fs/fs.c`：`fs_init` 增加 `assert(buf != NULL, "fs_init: failed to get superblock buffer")`。
+  - `src/kernel/fs/bitmap.c`：`bitmap_search_and_set`/`bitmap_clear`/`bitmap_print` 对 `buffer_get` 返回 `NULL` 做空指针保护。
+  - `src/kernel/syscall/sysfunc.c`：增加 `extern super_block_t sb;`、`sys_get_block` 块号上界校验；`sys_put_block`/`sys_read_block`/`sys_write_block` 使用 `buffer_is_held` 校验并在失败时返回 `-1`。
+  - `docs/ai-usage.md`：追加本记录与汇总表行。
+- **人工处置**：已按分析实施最小修复并完成验证，等待人工审查；未修改官方测试代码或预期输出、`N_BUFFER` 默认值、`src/user/initcode.c` 或教师磁盘驱动；未执行 `git add`、`git commit`、`git push`；保留了上一轮 `uvm.c` 修改。
+- **验证**：
+  - 在独立临时副本中将 `N_BUFFER` 设为 `N_BUFFER_TEST`，替换 `src/user/initcode.c` 为 buffer 边界回归测试，clean `make -s build` 成功，运行输出：
+    - 非法/已释放 buffer 地址传给 `SYS_put_block`、`SYS_read_block`、`SYS_write_block` 均返回 `-1`；
+    - `SYS_get_block(0/1/1066)` 合法返回并可正常 put，`SYS_get_block(1311787)` 与 `SYS_get_block(0xffffffff)` 返回 `-1`；
+    - 连续获取块 5000–5007 共 8 个 buffer 全部成功且指针互异，第 9 个未缓存块 5008 的 `SYS_get_block` 返回 `-1`；`SYS_show_buffer` 显示 8 个 active 节点仍为 `ref = 1`、page 非空、block 分别为 5000–5007，inactive 为空；
+    - 持有全部 8 个活跃 buffer 时执行 `SYS_flush_buffer(8)` 后 8 个 buffer 仍可 `SYS_read_block`；put 块 5000 对应的 buffer 后再次获取未缓存块 5008 返回原 buffer 地址（LRU 复用正确）；
+    - 单独持有块 5000 的引用时执行 `SYS_flush_buffer(8)`，之后仍能读该 buffer，put 后再次 flush 正常；
+    - 最终输出 `buffer_failure_test: PASS`。
+  - 官方测试回归（独立临时副本，分别 clean build）：测试 1 输出完整 superblock 布局与 `hello, world!`；测试 3 输出 `state-1`～`state-6`、`write data: ABCDEFGH`、`read data: ABCDEFGH`（48 条 buffer 状态行）且无 panic；测试 2 输出 data bitmap `1067`～`1086`/偶数释放/全释放及 inode bitmap `0`～`19`/释放，正常输出不变。
+  - 未覆盖/剩余风险：教师 `src/mkfs/mkfs.c` 的 `BLOCK_SIZE * block_num` 使用 32 位无符号乘法，实际生成的 `disk.img` 为 4GiB 而 superblock 声明 `total_blocks=1311787`（约 5.37GB），请求接近 `total_blocks - 1` 的高块会在 virtio 驱动返回 I/O 状态错误；本轮按 superblock 的合法范围校验实现，未修改教师 `mkfs.c`/驱动。同进程重复获取自己已持有的同一 block 会因非递归睡眠锁阻塞，不属于本次故障路径，未改动睡眠锁语义。
+- **关联**：本记录 `AI-20261222-05`；相关记录 `AI-20261222-04`、`AI-20261222-03`；分支 `lab-7`；基准提交 `8d65597`；文件 `src/kernel/fs/buf.c`、`src/kernel/fs/bitmap.c`、`src/kernel/fs/fs.c`、`src/kernel/fs/method.h`、`src/kernel/syscall/sysfunc.c`、`docs/ai-usage.md`；本轮尚未创建提交。
 
 ### 记录 N：<任务名称>
 

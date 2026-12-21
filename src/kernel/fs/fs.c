@@ -25,6 +25,7 @@ void fs_init()
 	buffer_init();
 
 	buffer_t *buf = buffer_get(FS_SB_BLOCK);
+	assert(buf != NULL, "fs_init: failed to get superblock buffer");
 	memmove(&sb, buf->data, sizeof(super_block_t));
 	buffer_put(buf);
 

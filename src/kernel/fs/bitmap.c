@@ -10,6 +10,8 @@ extern super_block_t sb;
 static uint32 bitmap_search_and_set(uint32 bitmap_block_num, uint32 valid_count)
 {
     buffer_t *buf = buffer_get(bitmap_block_num);
+    if (buf == NULL)
+        return (uint32)-1;
     uint32 byte_count = (valid_count + BIT_PER_BYTE - 1) / BIT_PER_BYTE;
 
     for (uint32 byte = 0; byte < byte_count; byte++) {
@@ -42,6 +44,8 @@ static void bitmap_clear(uint32 bitmap_block_num, uint32 index)
     uint8 mask = (uint8)(1U << shift);
 
     buffer_t *buf = buffer_get(bitmap_block_num);
+    if (buf == NULL)
+        return;
     if (buf->data[byte] & mask) {
         buf->data[byte] = (uint8)(buf->data[byte] & ~mask);
         buffer_write(buf);
@@ -139,6 +143,10 @@ void bitmap_print(bool print_data_bitmap)
             bits_in_this_block = total_bits - current_bit;
 
         buffer_t *buf = buffer_get(bitmap_block_num);
+        if (buf == NULL) {
+            printf("buffer_get failed\n");
+            return;
+        }
 
         // 遍历该 block 中的有效 bit
         for (uint32 byte = 0; byte < bits_in_this_block / BIT_PER_BYTE; byte++)

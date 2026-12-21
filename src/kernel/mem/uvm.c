@@ -2,6 +2,29 @@
 
 /*--------------------part-1: 关于内核空间<->用户空间的数据传递--------------------*/
 
+/*
+    获取内核拷贝目标页的PTE。
+    若目标页属于当前进程合法但尚未映射的用户栈区间, 复用uvm_ustack_grow
+    按需扩展并保持p->ustack_npage一致; 其他情况不扩栈, 交由调用者原有断言处理。
+*/
+static pte_t *uvm_copy_pte(pgtbl_t pgtbl, uint64 page_va)
+{
+    pte_t *pte = vm_getpte(pgtbl, page_va, false);
+    if (pte != NULL && (*pte & PTE_V))
+        return pte;
+
+    proc_t *p = myproc();
+    if (p == NULL || p->pgtbl != pgtbl || p->state != RUNNING)
+        return pte;
+
+    uint64 new_npage = uvm_ustack_grow(pgtbl, p->ustack_npage, page_va);
+    if (new_npage == (uint64)-1)
+        return pte;
+
+    p->ustack_npage = new_npage;
+    return vm_getpte(pgtbl, page_va, false);
+}
+
 // 用户态地址空间[src, src+len) 拷贝至 内核态地址空间[dst, dst+len)
 // 注意: src dst 不一定是 page-aligned
 void uvm_copyin(pgtbl_t pgtbl, uint64 dst, uint64 src, uint32 len)
@@ -16,7 +39,7 @@ void uvm_copyin(pgtbl_t pgtbl, uint64 dst, uint64 src, uint32 len)
         if (chunk > len)
             chunk = len;
 
-        pte_t *pte = vm_getpte(pgtbl, page_va, false);
+        pte_t *pte = uvm_copy_pte(pgtbl, page_va);
         assert(pte != NULL && (*pte & PTE_V), "uvm_copyin: user page not mapped");
         assert(!PTE_CHECK(*pte), "uvm_copyin: user pte is not a leaf");
         assert(*pte & PTE_U, "uvm_copyin: user page lacks PTE_U");
@@ -45,7 +68,7 @@ void uvm_copyout(pgtbl_t pgtbl, uint64 dst, uint64 src, uint32 len)
         if (chunk > len)
             chunk = len;
 
-        pte_t *pte = vm_getpte(pgtbl, page_va, false);
+        pte_t *pte = uvm_copy_pte(pgtbl, page_va);
         assert(pte != NULL && (*pte & PTE_V), "uvm_copyout: user page not mapped");
         assert(!PTE_CHECK(*pte), "uvm_copyout: user pte is not a leaf");
         assert(*pte & PTE_U, "uvm_copyout: user page lacks PTE_U");
@@ -331,14 +354,23 @@ uint64 uvm_heap_ungrow(pgtbl_t pgtbl, uint64 cur_heap_top, uint32 len)
 // 成功返回new_ustack_npage，失败返回-1
 uint64 uvm_ustack_grow(pgtbl_t pgtbl, uint64 old_ustack_npage, uint64 fault_addr)
 {
-    if (old_ustack_npage == 0)
+    if (pgtbl == NULL)
+        return (uint64)-1;
+
+    uint64 max_ustack_npage = (TRAPFRAME - MMAP_END) / PGSIZE;
+    if (old_ustack_npage == 0 || old_ustack_npage > max_ustack_npage)
         return (uint64)-1;
 
     uint64 old_stack_bottom = TRAPFRAME - old_ustack_npage * PGSIZE;
     uint64 page_va = ALIGN_DOWN(fault_addr, PGSIZE);
 
     // 只允许扩展到 MMAP_END 以上、旧栈底以下的未映射栈页
-    if (fault_addr >= old_stack_bottom || page_va < MMAP_END)
+    if (fault_addr >= old_stack_bottom || page_va < MMAP_END ||
+        page_va >= old_stack_bottom)
+        return (uint64)-1;
+
+    uint64 new_ustack_npage = (TRAPFRAME - page_va) / PGSIZE;
+    if (new_ustack_npage <= old_ustack_npage || new_ustack_npage > max_ustack_npage)
         return (uint64)-1;
 
     // 先确认缺失区间全部未映射，避免已有映射页权限错误被当作扩栈
@@ -355,7 +387,7 @@ uint64 uvm_ustack_grow(pgtbl_t pgtbl, uint64 old_ustack_npage, uint64 fault_addr
         vm_mappages(pgtbl, va, pa, PGSIZE, PTE_R | PTE_W | PTE_U);
     }
 
-    return (TRAPFRAME - page_va) / PGSIZE;
+    return new_ustack_npage;
 }
 
 /*----------------------part-4: 用户页表管理相关----------------------*/

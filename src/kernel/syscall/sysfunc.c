@@ -1,6 +1,8 @@
 #include "mod.h"
 #include "../proc/method.h"
 
+extern super_block_t sb;
+
 /*
     用户堆空间伸缩
     uint64 new_heap_top (如果是0, 代表查询当前堆顶位置)
@@ -292,6 +294,9 @@ uint64 sys_get_block()
     uint32 block_num;
     arg_uint32(0, &block_num);
 
+    if (block_num >= sb.total_blocks)
+        return (uint64)-1;
+
     buffer_t *buf = buffer_get(block_num);
     if (buf == NULL)
         return (uint64)-1;
@@ -308,7 +313,10 @@ uint64 sys_put_block()
     uint64 addr_buf;
     arg_uint64(0, &addr_buf);
 
-    buffer_put((buffer_t *)addr_buf);
+    buffer_t *buf = (buffer_t *)addr_buf;
+    if (!buffer_is_held(buf))
+        return (uint64)-1;
+    buffer_put(buf);
     return 0;
 }
 
@@ -327,7 +335,8 @@ uint64 sys_read_block()
     proc_t *p = myproc();
     buffer_t *buf = (buffer_t *)addr_buf;
     assert(p != NULL && p->pgtbl != NULL, "sys_read_block: no current proc");
-    assert(sleeplock_holding(&buf->slk), "sys_read_block: buffer lock not held");
+    if (!buffer_is_held(buf))
+        return (uint64)-1;
 
     uvm_copyout(p->pgtbl, addr_data, (uint64)buf->data, BLOCK_SIZE);
     return 0;
@@ -348,7 +357,8 @@ uint64 sys_write_block()
     proc_t *p = myproc();
     buffer_t *buf = (buffer_t *)addr_buf;
     assert(p != NULL && p->pgtbl != NULL, "sys_write_block: no current proc");
-    assert(sleeplock_holding(&buf->slk), "sys_write_block: buffer lock not held");
+    if (!buffer_is_held(buf))
+        return (uint64)-1;
 
     uvm_copyin(p->pgtbl, (uint64)buf->data, addr_data, BLOCK_SIZE);
     buffer_write(buf);
