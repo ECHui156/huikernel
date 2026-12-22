@@ -41,15 +41,16 @@ assert(pte != NULL && (*pte & PTE_V), "uvm_copyout: user page not mapped");
 
 内核代码访问的是内核虚拟地址中的物理页，不会因为用户页表缺少目标页而触发现有用户态缺页处理路径。因此，只要目标栈页尚未被用户态访问过，内核拷贝就会直接触发断言。
 
-### 3.2 初始用户栈只有一页
+### 3.2 用户栈的初始映射与 fork 继承
 
-`proc_make_first` 和 `proc_fork` 继承的初始栈只映射了 `TRAPFRAME - PGSIZE` 一页；`p->ustack_npage` 初始为 1。局部数组 8192 字节加上函数栈帧可能跨越多个页面，访问顺序由编译器生成的栈帧和指令次序决定。某些布局下，第一次访问某个较低栈页恰好发生在 `SYS_write_block`/`SYS_read_block` 的内核拷贝中，导致上述 panic。
+`proc_make_first` 创建 `proczero` 时只映射 `TRAPFRAME - PGSIZE` 一页用户栈，并设置 `proczero->ustack_npage = 1`。`proc_fork` 并不会把子进程栈重置为一页，而是通过 `uvm_copy_pgtbl(parent->pgtbl, child->pgtbl, parent->heap_top, parent->ustack_npage, parent->mmap)` 复制父进程当前已有的用户栈映射，并执行 `child->ustack_npage = parent->ustack_npage`，因此子进程继承父进程的当前栈页数，可能多于一项。局部数组 8192 字节加上函数栈帧可能跨越多个页面，访问顺序由编译器生成的栈帧和指令次序决定。某些布局下，第一次访问某个较低栈页恰好发生在 `SYS_write_block`/`SYS_read_block` 的内核拷贝中，导致上述 panic。
 
 ### 3.3 为什么不能通过修改测试或编译器规避
 
 - 增加固定的初始栈页数或修改测试数组布局只是让测试在当前编译器下碰巧不触发问题，没有修复内核 `uvm_copyin`/`uvm_copyout` 对合法未映射栈页的处理；
 - 更换编译器或调整优化等级会掩盖真实接口缺口，且不能保证其他用户程序或后续实验不遇到相同场景；
-- 删除断言或关闭 `-Werror` 会把内存映射错误变成静默越界访问，风险更大。
+- 删除页表断言会掩盖非法内存访问：页表断言用于在运行时拒绝未映射或权限错误的页，删除后错误访问可能被静默放过；
+- 关闭 `-Werror` 只降低编译阶段的警告检查严格程度，无法改变运行时页表映射行为，也不能解决该 panic。
 
 因此应当在内核拷贝路径本身复用已有的合法扩栈机制。
 
@@ -85,7 +86,7 @@ static pte_t *uvm_copy_pte(pgtbl_t pgtbl, uint64 page_va)
 }
 ```
 
-`uvm_copyin` 与 `uvm_copyout` 都改为调用 `uvm_copy_pte`，并保留原有的 `PTE_V`、非叶子、`PTE_U`、`PTE_R`/`PTE_W` 断言。修复同时加固 `uvm_ustack_grow`：
+`uvm_copyin` 与 `uvm_copyout` 都改为调用 `uvm_copy_pte`，并保留原有断言：检查 `pte != NULL && (*pte & PTE_V)`（页表项有效）、`!PTE_CHECK(*pte)`（必须为叶子页表项）、`*pte & PTE_U`（用户访问权限），以及 `uvm_copyin` 的 `*pte & PTE_R`（可读权限）与 `uvm_copyout` 的 `*pte & PTE_W`（可写权限）。修复同时加固 `uvm_ustack_grow`：
 
 - 检查 `pgtbl` 非空、旧页数不超过 `(TRAPFRAME - MMAP_END) / PGSIZE`；
 - 检查 `page_va` 位于 `MMAP_END` 以上且在旧栈底以下，且 `fault_addr` 确实低于旧栈底；

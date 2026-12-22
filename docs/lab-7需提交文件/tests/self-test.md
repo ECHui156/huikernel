@@ -41,11 +41,12 @@ Buffer 资源耗尽情况下的 Bitmap 错误传播与资源恢复测试。
 ### 本测试能够发现的潜在错误
 
 - `buffer_get` 耗尽时断言 panic，而不是按接口返回 `NULL`；
-- bitmaps 操作失败后忽略 `buffer_get == NULL`，导致系统调用错误返回 0；
-- `bitmap_clear` 重复释放时翻转其他位或重复写盘；
-- 越界资源编号未检查，错误访问 bitmap 区域；
+- bitmap 操作失败后忽略 `buffer_get == NULL`，导致系统调用错误返回 0；
 - 修改位图后未 `buffer_write`，`SYS_flush_buffer` 后重新加载丢失释放结果；
-- 释放后重新申请不能复用同一资源编号，或重复释放破坏其他已分配资源。
+- 释放后重新申请不能复用同一资源编号，或重复释放错误改变已释放位图的状态；
+- 失败路径错误改变活跃 buffer 引用或导致归还 buffer 后无法恢复 bitmap 操作。
+
+本测试不发送越界资源编号，也不直接统计磁盘写入次数，因此越界释放检查及重复释放是否产生额外写盘不在本测试的直接覆盖范围内。
 
 ## 测试环境与配置
 
@@ -376,8 +377,8 @@ self-test: ALL PASS
 - 重试释放数据块和 inode 均返回 `0`，重复释放返回 `-1`；`bitmaps after repeat frees` 中两个位图均为空，说明重复释放没有重新置位或修改其他资源，且正确释放写入已成功。
 - `SYS_flush_buffer(8)` 后重新读取位图仍为空，说明 `buffer_write` 已将清除后的 bitmap 持久化到磁盘，flush 释放内存缓存后重新从磁盘加载结果一致。
 - 重新申请得到 `1067` 和 `0`，证明释放后的数据块和 inode 可以按原编号重新分配；最后归还剩余 buffer、释放资源并 flush 后 `self-test fails: 0`，输出 `self-test: ALL PASS`。
-- 本测试覆盖了 buffer 引用不为零时的可复用边界、buffer 耗尽错误传播、bitmap 重复释放/写回持久化和资源恢复；未覆盖跨 bitmap block 满块扫描和多进程并发竞争，这些分别由 `bitmap_status_test`/`alloc_exhaust_test` 与 `cross_proc_test` 等历史专项测试补充验证。
+- 本测试覆盖了 buffer 引用不为零时的可复用边界、buffer 耗尽错误传播、bitmap 释放与重复释放返回值检查、写回持久化和资源恢复；未直接覆盖越界释放、额外磁盘写入次数、跨 bitmap block 满块扫描和多进程并发竞争。跨 bitmap block 满块扫描与多进程并发分别由历史专项测试 `bitmap_status_test`/`alloc_exhaust_test` 与 `cross_proc_test` 补充验证。
 
 ## 结论
 
-本自主测试全部通过（`self-test fails: 0`、`self-test: ALL PASS`），验证了 buffer 资源耗尽时 bitmap 操作会正确返回失败、不会造成引用/锁泄漏，归还 buffer 后错误路径可恢复，释放结果经过 flush 后仍然持久化，并且释放的数据块与 inode 可以重新分配复用。
+本自主测试全部通过（`self-test fails: 0`、`self-test: ALL PASS`），在本次测试覆盖的场景下，验证了 buffer 资源耗尽时 bitmap 操作会正确返回失败，未观察到引用或睡眠锁泄漏；归还 buffer 后错误路径可恢复，释放结果经过 flush 后仍然持久化，并且释放的数据块与 inode 可以重新分配复用。
