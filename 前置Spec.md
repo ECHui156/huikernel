@@ -1,14 +1,14 @@
-# Lab7 前置 Spec（学生版，C 框架）
+# Lab8 前置 Spec（学生版，C 框架）
 
-本文件供两人小组与 AI 共同使用。先读本分支 `README.md`，再读第 1、2 节；只填写第 3 节的 D1–D3，按第 6 节分阶段实现，按第 4、5 节验收。提交材料仍以 `Spec提交模板.md` 为准，不增加提交项。
+本文件供两人小组与 AI 共同使用。先读本分支 `README.md` 和课堂讲义，再读第 1、2 节；只填写第 3 节的 D1–D3，按第 6 节分阶段实现，按第 4、5 节验收。提交材料仍以 `Spec提交模板.md` 为准，不增加提交项。
 
 ## 1. 实验目标
 
-在 Lab6 的多进程内核上引入持久化磁盘，建立以 block 为单位的读写能力，并以 buffer cache 和 bitmap 管理磁盘资源。你将用 AI 实现当前分支 TODO，但必须先说明：异步磁盘 I/O 如何完成、缓存何时可复用、bitmap 如何保持资源分配正确。
+在 Lab7 的 block 管理之上，用 inode 组织一个文件的多块数据，并用 dentry 与绝对路径组织层次化目录。你将让 AI 实现当前分支 TODO，但需要先说明：逻辑块如何映射到物理块、inode 如何安全地生灭、路径查找如何从名字走到目标 inode。
 
-本实验只构建文件系统的底层设施；不要求实现 inode、目录项或文件打开接口。
+本实验不要求实现完整的 `open/read/write` 文件接口、设备文件或 ELF 执行；这些属于 Lab9。
 
-**开始本实验前：**老师分支仍保留前序实验的空函数。先把本组已经验收通过的 Lab6 代码合入当前分支并回归 Lab6 关键测试；确认多进程、sleep/wakeup 和内存管理正常后，再让 AI 只处理 Lab7 新增任务。否则磁盘 I/O 的睡眠/唤醒会建立在未完成的进程系统上，故障很难定位。
+**开始本实验前：**老师分支仍保留前序实验的空函数。先把本组已经验收通过的 Lab7 代码合入当前分支并回归 Lab7 关键测试；确认磁盘、buffer cache 和 bitmap 正常后，再让 AI 只处理 Lab8 新增任务。不要让 inode/path 的错误与底层 block 错误混在一起调试。
 
 **继承接口提醒：**合入前序代码时，定义与声明必须一起保留；尤其 Lab5 已把 `uvm_mmap` 的定义和 `mem/method.h` 声明同步改为 `uint64`，不要被当前分支保留的旧 `void` 骨架覆盖。同时保留 Lab5 起记录的不可收缩初始堆顶（如 `heap_base`）：它依据实际镜像与保留映射建立，不能仅凭可变 `heap_top` 推断；fork 继承该边界。
 
@@ -18,133 +18,118 @@
 
 | 文件 | 接口/对象 |
 |---|---|
-| `fs/virtio.c` | `virtio_disk_init`、`virtio_disk_rw`、`virtio_disk_intr`；底层驱动已给出 |
-| `fs/buf.c` | `buffer_init`、`buffer_get`、`buffer_put`、`buffer_write`、`buffer_freemem` |
-| `fs/bitmap.c` | data block 与 inode 的 bitmap 分配/释放 |
-| `fs/fs.c` | `fs_init`，读入并输出 superblock 信息 |
-| `mem/kvm.c`、`trap/plic.c`、`trap/trap_kernel.c` | 磁盘寄存器映射、磁盘中断使能与分发 |
-| `syscall/sysfunc.c` | bitmap 与 buffer 的测试系统调用 |
+| `fs/inode.c` | inode cache、`inode_get/create/dup/lock/unlock/put/delete`、数据读写 |
+| `fs/dentry.c` | `dentry_search/create/delete`、`path_to_inode`、`path_to_parent_inode` |
+| `fs/fs.c` | 文件系统初始化与旧 README 的四组测试入口 |
+| `fs/type.h` | inode 的直接/一级间接/二级间接索引、`inode_disk_t`、`dentry_t` |
+| Lab7 的 buffer/bitmap | inode 与数据 block 的读写、申请和释放基础 |
 
-- 磁盘以 `BLOCK_SIZE` 为基本单位；`disk.img` 的布局为 `[superblock | inode bitmap | inode region | data bitmap | data region]`。
-- `buffer_t.block_num` 和 `buffer_t.ref` 受全局 `lk_buf_cache` 保护；`buffer_t.data` 和 `buffer_t.disk` 受该 buffer 的睡眠锁 `slk` 保护。
-- 活跃链表中 buffer 的 `ref > 0`，非活跃链表中 `ref == 0`；两条链都遵守 LRU：`head->next` 最活跃，`head->prev` 最不活跃。
-- 磁盘 I/O 会等待中断完成，因此 `fs_init` 必须在可睡眠的进程上下文中运行，而不是早期内核初始化阶段。
-- bitmap 中 bit 为 1 表示资源已分配，bit 为 0 表示空闲；bitmap 区域可能跨越多个 block。
+- 数据 inode 的 `size` 表示 `[0, size)` 没有空洞的有效数据；目录 inode 只使用一个 block，`size` 表示有效目录项占用范围，允许空槽。
+- inode 索引按“直接 → 一级间接 → 二级间接”逐级扩展；索引 block 本身也是需要申请和释放的磁盘资源。
+- 内存 inode 含 `disk_info`、`valid_info`、`inode_num`、`ref` 和睡眠锁；`ref` 受 inode cache 锁保护，持久化信息受 inode 自身睡眠锁保护。
+- dentry 是 `{ name, inode_num }`；根 inode 为 `ROOT_INODE(0)`。本实验路径只要求支持绝对路径，多余的 `/` 应可被跳过。
 
 **阅读依据：**本文是 C 框架的实验增量说明，不是独立于项目的完整实现需求。让 AI 同时阅读本分支 README、头文件、相关源码和测试；骨架中的空函数或临时 `return 0` 不代表正确行为。除本文明确说明的更正外，若材料与真实接口冲突，先记录冲突并向助教确认，不自行改测试或改用其他项目的接口。
 
 ### 2.1 关键接口约定
 
-buffer 是一个磁盘块在内存中的缓存；hit 表示已有对应缓存，miss 表示需要装入目标块。LRU 表示按最近使用情况选择复用对象；bitmap 是用一个 bit 表示一项资源是否占用的位图。
+inode 记录文件身份、大小和数据块索引；dentry 是某目录里的“名称与 inode 号”对应项。`ref` 表示内存引用数，`nlink` 表示磁盘目录链接数。
 
 | 接口/对象 | 调用前与调用后的约定 |
 |---|---|
-| `buffer_get(block_num)` | 成功返回时，已取得目标块的引用和该 buffer 的睡眠锁，数据可供访问；调用者用完必须 `buffer_put` |
-| `buffer_write(buf)` | 调用者已经持有 buffer 睡眠锁；经 `virtio_disk_rw(buf, true)` 写入磁盘，不是仅标记一个稍后回写的 dirty 位 |
-| `buffer_put(buf)` | 结束本次数据访问并归还引用；引用归零不等于立即释放 `data` 页，缓存仍可能再次命中 |
-| `buffer_freemem(count)` | 回收符合条件的非活跃 buffer 的数据页，并把已回收节点的 `block_num` 置为 `BLOCK_NUM_UNUSED`；返回实际回收数量，不能当作“无条件清空所有缓存” |
-| `buffer_t.disk` | 已给驱动用它表示 I/O 尚未完成；中断处理清除状态并唤醒等待者。它不是 dirty 位，不要自行改变含义 |
-| `bitmap_alloc_block()` / `bitmap_alloc_inode()` | 分别返回全局 data block 号和 inode 号，不是 bitmap 所在块的编号；修改位图后需持久化 |
+| `inode_get` / `inode_create` | 返回持有引用、但未持有 inode 睡眠锁的对象；访问磁盘信息前按协议 `inode_lock`，结束后 unlock/put |
+| `inode_lock` / `inode_rw` | 前者负责锁定及必要的延迟加载；后者要求已持有 `ip->slk`，`write=true` 写盘、`false` 读盘 |
+| `inode_read_data` / `inode_write_data` | `offset`、`len` 和返回量都以字节计；布尔参数区分用户/内核缓冲区，用户地址继续使用 Lab5 的复制机制 |
+| `locate_or_add_block` | 输入是从 0 开始的逻辑块号，返回物理块号；只处理已有块或紧接末尾新增一个块，失败值为 `(uint32)-1` |
+| `dentry_search` | 按名称查找，成功返回 inode 号，失败返回 `INVALID_INODE_NUM`；不是返回字节偏移 |
+| `path_to_inode` / `path_to_parent_inode` | 分别取得目标、或父目录并输出最后名称；失败返回 `NULL`。成功时返回持有引用但未加 inode 睡眠锁的对象，调用者按需 `inode_lock`，用完后 `inode_put` |
 
-耗时的磁盘读写和等待 buffer 睡眠锁不能一直占着全局 `lk_buf_cache` 自旋锁。驱动内部的 `vdisk_lock` 有配套 `proc_sleep` 释放/恢复协议，不要修改已给驱动来规避死锁。
+读到文件末尾可能少于请求长度，不能伪造返回 `len`。资源池耗尽等已有 `panic/assert` 路径不要求改成完整故障恢复系统；学生应说明已有接口能够表达的失败。
 
-### 2.2 本实验依赖链
+### 2.2 文件内容与文件名称是两层关系
 
-superblock（超级块）保存磁盘布局，读取它已经需要 buffer，不是只接通磁盘中断就能完成。
+本实验需连接以下几层；具体索引边界查 `fs/type.h`，无需死记最大文件大小。
 
 ```text
-Lab6 进程 + sleep/wakeup
-        ↓
-磁盘映射与中断 + 已给 VirtIO 驱动
-        ↓
-buffer 读写与生命周期 → 读取 superblock（官方测试 1）
-        ↓
-bitmap 分配/释放（官方测试 2）
-buffer LRU 的完整行为另由官方测试 3 检查
+路径中的名称 → dentry → inode
+                         ├─ 直接项 → data block
+                         ├─ 一级间接项 → index block → data block
+                         └─ 二级间接项 → index block → index block → data block
+上述所有 block 的读写与申请/释放都依赖 Lab7
 ```
 
-不重写 VirtIO 驱动，不引入通用延迟写回策略。链表移动位置按本分支 README 的 hit、miss、put 三类规定分别核对，不套用其他操作系统的缓存算法。
+本分支只要求绝对路径和单 block 目录，不提前加入 Lab9 的相对路径、设备文件或用户文件接口。
 
 ## 3. 小组需要补全的 Spec 决策
 
 只修改本节的六个“学生填写”区域，保留问题和其他章节。每题可用 3–6 条短句、小表或箭头图作答，不设字数下限；复杂问题按下面子问题分点写，不必凑成一大段。写清处理条件、结果和理由，并在第二个填写区选一个相关失败现象及验证方法；无需每个子问题另做一份测试。
 
-### D1：一次 block I/O 的完成路径
+### D1：逻辑块到物理块
 
 **问题：**
 
-1. 从一次 block 读取或写入开始，写出请求、等待、中断处理、唤醒的先后关系。
-2. 说明 buffer 睡眠锁与缓存全局自旋锁分别保护什么，以及哪里不能一直持有全局自旋锁。
-3. 解释为什么 main 早期不能直接读取 superblock。
+1. 说明直接、一级间接、二级间接索引各通过几次索引找到数据块。
+2. 说明查找已有逻辑块与恰好向外扩展一个块的不同；指出扩展到新层级时还需要什么资源。
+3. 说明删除文件时为什么不能只释放 data block。无需写完整除法取模公式。
 
 **本组决策（学生填写）：**
 
-- 持有 buffer 睡眠锁后，调用 virtio_disk_rw，驱动设置 disk = true，提交请求并通知设备。
-- 请求进程通过 proc_sleep 睡眠等待，期间释放驱动锁；磁盘中断经 PLIC 分发至 virtio_disk_intr，清除 disk 标志并唤醒进程。
-- 睡眠锁保护 buffer 数据及 I/O 访问，全局自旋锁保护块号、引用计数和链表。等待睡眠锁或执行磁盘 I/O 前必须释放全局自旋锁。
-- main 早期没有可睡眠的进程，因此由 proczero 首次进入 proc_return 并释放进程锁后调用一次 fs_init。
+> 在此填写。
 
-**时序、失败现象与验证方法（学生填写）：**
+**边界、失败结果与验证方法（学生填写）：**
 
-提交请求 → 进程睡眠 → 磁盘中断 → 清除完成标志并唤醒 → 进程继续执行。若测试 1 卡在读取超级块，依次检查请求提交、PLIC 中断使能、中断分发及睡眠唤醒过程。
+> 在此填写。
 
-### D2：buffer cache 的状态与复用
+### D2：inode 生命周期与一致性
 
 **问题：**
 
-1. 分行写出 active hit、inactive hit、miss、put 后引用归零时的引用和链表变化。
-2. 对照 README 标明各情况移动到哪一端；不要把所有情况统一写成“移到队首”。
-3. 给出允许 `buffer_freemem` 释放数据页的条件，以及一个不能复用的例子。
+1. 按 get/create、lock、读写或修改、unlock、put 列出持有的引用和锁。
+2. 说明 cache miss 时 `valid_info` 的含义，以及何时从磁盘读取、何时将修改写回。
+3. 区分 `ref` 与 `nlink`，说明何时可以真正删除 inode 和数据块。
 
 **本组决策（学生填写）：**
 
-- active hit：ref++，移至活跃链表的 head->next。
-- inactive hit：ref 从 0 变为 1，移至活跃链表的 head->next，复用原有数据。
-- miss：取非活跃链表的 head->prev，更新块号，置 ref = 1，移至活跃链表的 head->prev，按需分配数据页并读入目标块。
-- put：释放睡眠锁后将 ref 减 1，归零时移至非活跃链表的 head->next，否则保持原位。
+> 在此填写。
 
-**锁、边界与验证方法（学生填写）：**
+**锁、资源释放与验证方法（学生填写）：**
 
-- 在全局自旋锁下更新引用和链表，先取得引用，再释放全局锁并获取睡眠锁。
-- buffer_freemem 从非活跃链表尾部向前扫描，仅回收 ref == 0 且 data != NULL 的数据页，清空指针并将块号置为 BLOCK_NUM_UNUSED，返回实际回收数量。
-- ref > 0 的 buffer 不可复用或回收。保留一个引用后执行 flush，验证该块仍然有效；归还引用后再次回收，检查块号是否重置。
+> 在此填写。
 
-### D3：bitmap 的资源一致性
+### D3：dentry 与绝对路径
 
 **问题：**
 
-1. 说明如何由资源编号定位 bitmap 的 block、字节和 bit。
-2. 写出申请/释放时 bit 的变化以及写回时机；说明最后一块不足整块时只处理哪些 bit。
-3. 给出一个重复释放或越界分配的例子，说明如何拒绝或防止。
+1. 用 `/A/B/file` 举例，写出名称到 inode 的逐层查找关系。
+2. 说明 `path_to_inode` 与 `path_to_parent_inode` 分别应返回什么。
+3. 选择重名、父目录不存在或中间节点不是目录的一种情况，写出失败结果和已取得引用的处理。
 
 **本组决策（学生填写）：**
 
-- 数据块编号减去 sb.data_firstblock 得到相对编号 i，inode 编号直接作为 i，均需先检查合法范围。
-- 设 B = BIT_PER_BLOCK，位图块号为对应位图首块号加 i / B，块内字节下标为 (i % B) / 8，位掩码为 1U << (i % 8)。
-- 申请时逐块查找首个空闲位并将 0 置为 1，返回对应全局编号；无空闲位时返回 (uint32)-1。最后一块仅扫描剩余有效位。
-- 释放时检查对应位是否为 1，再清为 0。检查与修改均持有 buffer 睡眠锁，修改后调用 buffer_write 写回，再调用 buffer_put。
+> 在此填写。
 
 **失败结果与验证方法（学生填写）：**
 
-连续释放同一数据块两次，第二次发现对应位已为 0，应拒绝修改和写回。通过打印位图确认两次释放后的状态一致，再重新申请，验证该块能够正常复用且不会被重复分配。
+> 在此填写。
 
 ## 4. 官方测试与提交证据
 
-按旧 README 替换 `src/user/initcode.c` 并运行：
+按旧 README 在 `fs_init` 末尾切换测试代码：
 
-1. `official-test-1.png`：读入 superblock，显示文件系统布局信息。
-2. `official-test-2.png`：data bitmap 与 inode bitmap 的申请、释放和显示。
-3. `official-test-3.png`：block 写入/读回，以及 buffer cache 的 LRU、put、flush 状态。
+1. `official-test-1.png`：inode 获取、创建、引用释放与 bitmap 变化。
+2. `official-test-2.png`：inode 管理的数据读写，包括跨索引层级的情况。
+3. `official-test-3.png`：目录项搜索、创建与删除。
+4. `official-test-4.png`：多层绝对路径解析与文件数据读取。
 
-自主测试应改变一种资源边界，例如重复获取同一 block、释放后重新申请，或尝试超过有效 bitmap 范围的请求；写清它验证 D1/D2/D3 的哪一项。
+自主测试建议覆盖一个边界：直接索引切换到间接索引、目录重名、连续 `/`，或查找不存在路径；写清它对应 D1/D2/D3 的哪项。
 
 ## 5. AI 审查清单
 
-- 是否在缺少 buffer 睡眠锁时读写 `data`，或在缺少全局锁时改动 `ref`/链表？
-- 是否将仍被引用（`ref > 0`）的 buffer 当作 LRU 牺牲者或释放其 `data`？
-- 磁盘中断是否被 PLIC/内核 trap 正确识别并交给 `virtio_disk_intr`？
-- bitmap 操作是否只扫描一个 block、忽略有效范围，或忘记把修改写回？
-- 是否把会 sleep 的文件系统初始化放进不可睡眠的早期启动路径？
+- 新增文件块时，是否同时处理了需要新增的 index block，而不仅分配 data block？
+- 删除 inode 时，是否同时释放 data block、一级/二级索引 block 与 inode bitmap 位？
+- 是否在没有 inode 睡眠锁时读写 `disk_info`，或在没有 cache 锁时改动 `ref`？
+- 目录操作是否先确认 inode 类型为目录、名称不重名、槽位可用？
+- 路径解析是否从根 inode 开始逐层查找，并正确处理缺失的中间目录或多余 `/`？
 
 ## 6. AI 实施与调试
 
@@ -154,17 +139,17 @@ buffer LRU 的完整行为另由官方测试 3 检查
 
 | 阶段 | 本轮实现与依赖 | 检查点 |
 |---|---|---|
-| 1. 启动磁盘读写 | 同时完成设备映射、中断分发、buffer 初始化/get/put/读写及 `fs_init`；使用 Lab6 的睡眠与唤醒 | 官方测试 1：能输出 superblock；此时必须已有基本 buffer 功能 |
-| 2. 完整缓存行为 | 补齐并检查 active/inactive hit、miss、LRU、引用及 `buffer_freemem`，接通相关测试系统调用 | 官方测试 3：block 读回和全部缓存状态 |
-| 3. 位图管理 | 在阶段 1、2 的 block 读写之上实现 bitmap 跨块扫描、申请/释放和写回 | 官方测试 2，最后回归三组测试 |
+| 1. inode 基础与生命周期 | 完成 inode_init/get/create/dup/lock/unlock/rw/put/delete，并接通删除需要的索引块释放辅助函数；依赖已完成的 buffer/bitmap | 官方测试 1；不要把“删除”留空来绕过该测试 |
+| 2. 文件数据 | 在阶段 1 的对象和锁基础上完成逻辑块定位、按需扩展及跨块读写 | 官方测试 2；它会调用 create/lock/unlock/put，不能先于基础生命周期验收 |
+| 3. 名称与路径 | 先完成 dentry，再完成绝对路径与父目录查找 | 官方测试 3、4，然后回归测试 1、2 |
 
-本表对应的官方测试运行顺序为“测试 1 → 测试 3 → 测试 2”；提交截图仍按 README 的官方测试编号命名。测试前按 README 将 `N_BUFFER` 设为 `N_BUFFER_TEST`，否则给定 `buffer_print_info` 会触发断言。
+README 提醒大文件测试在助教虚拟机上约需 2 分钟；实际耗时取决于环境，不能看到暂时没有新输出就立即判定死锁。
 
 | 现象 | 先查什么 |
 |---|---|
-| 读取 superblock 卡住 | buffer 是否已实现、是否处于进程上下文、PLIC 分发和 I/O 唤醒 |
-| 缓存状态与示例不一致 | hit/miss/put 对应的链表端点，而非只看数据是否读对 |
-| 分配越界或重复分配 | 最后一块有效 bit 范围、局部索引到全局编号换算、写回 |
+| 测试 2 刚开始就失败 | inode_create/lock 是否完成，而非只检查读写循环 |
+| 小文件正常，大文件错误 | 跨索引层级的计算、索引块初始化和写回 |
+| 删除后资源未归还 | data/index block、inode bitmap 与 ref/nlink 的释放条件 |
 
 ### 6.2 测试失败后怎样修订
 
