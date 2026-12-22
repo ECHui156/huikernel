@@ -129,6 +129,11 @@ buffer_t* buffer_get(uint32 block_num)
     // 1. 活跃链表命中: ref++并移至活跃链表头 head->next
     for (node = buf_head_active.next; node != &buf_head_active; node = node->next) {
         if (node->buf.block_num == block_num) {
+            // 非递归睡眠锁, 拒绝当前进程重复获取
+            if (sleeplock_holding(&node->buf.slk)) {
+                spinlock_release(&lk_buf_cache);
+                return NULL;
+            }
             node->buf.ref++;
             insert_node(node, true, true);
             hit = true;

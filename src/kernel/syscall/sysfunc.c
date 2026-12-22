@@ -235,8 +235,7 @@ uint64 sys_free_block()
     uint32 block_num;
     arg_uint32(0, &block_num);
 
-    bitmap_free_block(block_num);
-    return 0;
+    return bitmap_try_free_block(block_num) ? 0 : (uint64)-1;
 }
 
 /*
@@ -261,8 +260,7 @@ uint64 sys_free_inode()
     uint32 inode_num;
     arg_uint32(0, &inode_num);
 
-    bitmap_free_inode(inode_num);
-    return 0;
+    return bitmap_try_free_inode(inode_num) ? 0 : (uint64)-1;
 }
 
 /*
@@ -276,12 +274,11 @@ uint64 sys_show_bitmap()
     arg_uint32(0, &choose_bitmap);
 
     if (choose_bitmap == 0)
-        bitmap_print(true);
+        return bitmap_try_print(true) ? 0 : (uint64)-1;
     else if (choose_bitmap == 1)
-        bitmap_print(false);
+        return bitmap_try_print(false) ? 0 : (uint64)-1;
     else
         return (uint64)-1;
-    return 0;
 }
 
 /*

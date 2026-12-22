@@ -20,8 +20,11 @@ void buffer_print_info();
 
 uint32 bitmap_alloc_block();
 uint32 bitmap_alloc_inode();
+bool bitmap_try_free_block(uint32 block_num);
+bool bitmap_try_free_inode(uint32 inode_num);
 void bitmap_free_block(uint32 block_num);
 void bitmap_free_inode(uint32 inode_num);
+bool bitmap_try_print(bool print_data_bitmap);
 void bitmap_print(bool print_data_bitmap);
 
 /* fs.c: 文件系统 */

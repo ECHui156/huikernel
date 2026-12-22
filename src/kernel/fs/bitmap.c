@@ -2,16 +2,27 @@
 
 extern super_block_t sb;
 
+typedef enum {
+    BITMAP_FOUND,
+    BITMAP_FULL,
+    BITMAP_ERROR
+} bitmap_result_t;
+
 /*
-	查询一个block中的所有bit, 找到空闲bit, 设置1并返回
-	如果没有空闲bit, 返回-1
+	扫描一个bitmap块中的有效bit, 找到第一个空闲bit, 设置1、写回并输出块内索引
 	valid_count 为该bitmap块中有效的bit数量 (最后一块可能不足整块)
+	返回 BITMAP_FOUND / BITMAP_FULL / BITMAP_ERROR (buffer_get 失败)
 */
-static uint32 bitmap_search_and_set(uint32 bitmap_block_num, uint32 valid_count)
+static bitmap_result_t bitmap_search_and_set(uint32 bitmap_block_num,
+                                             uint32 valid_count,
+                                             uint32 *index_out)
 {
+    if (index_out == NULL)
+        return BITMAP_ERROR;
+
     buffer_t *buf = buffer_get(bitmap_block_num);
     if (buf == NULL)
-        return (uint32)-1;
+        return BITMAP_ERROR;
     uint32 byte_count = (valid_count + BIT_PER_BYTE - 1) / BIT_PER_BYTE;
 
     for (uint32 byte = 0; byte < byte_count; byte++) {
@@ -24,33 +35,43 @@ static uint32 bitmap_search_and_set(uint32 bitmap_block_num, uint32 valid_count)
                 buf->data[byte] = (uint8)(cur | (1U << shift));
                 buffer_write(buf);
                 buffer_put(buf);
-                return index;
+                *index_out = index;
+                return BITMAP_FOUND;
             }
         }
     }
 
     buffer_put(buf);
-    return (uint32)-1;
+    return BITMAP_FULL;
 }
 
 /*
 	将block中第index个bit设为0
-	若该bit原本已为0 (如重复释放) 则不写回磁盘
+	成功清除并写回返回true
+	已空闲(重复释放)、索引非法或获取buffer失败返回false, 不写回磁盘
 */
-static void bitmap_clear(uint32 bitmap_block_num, uint32 index)
+static bool bitmap_clear(uint32 bitmap_block_num, uint32 index)
 {
+    if (index >= BIT_PER_BLOCK)
+        return false;
+
     uint32 byte = index / BIT_PER_BYTE;
     uint32 shift = index % BIT_PER_BYTE;
     uint8 mask = (uint8)(1U << shift);
 
     buffer_t *buf = buffer_get(bitmap_block_num);
     if (buf == NULL)
-        return;
-    if (buf->data[byte] & mask) {
-        buf->data[byte] = (uint8)(buf->data[byte] & ~mask);
-        buffer_write(buf);
+        return false;
+
+    if (!(buf->data[byte] & mask)) {
+        buffer_put(buf);
+        return false;
     }
+
+    buf->data[byte] &= (uint8)~mask;
+    buffer_write(buf);
     buffer_put(buf);
+    return true;
 }
 
 /*
@@ -65,9 +86,14 @@ uint32 bitmap_alloc_block()
             break;
 
         uint32 valid_count = MIN(BIT_PER_BLOCK, sb.data_blocks - offset);
-        uint32 index = bitmap_search_and_set(sb.data_bitmap_firstblock + block, valid_count);
-        if (index != (uint32)-1)
-            return sb.data_firstblock + offset + index;
+        uint32 index;
+        bitmap_result_t result = bitmap_search_and_set(
+            sb.data_bitmap_firstblock + block, valid_count, &index);
+        if (result == BITMAP_ERROR)
+            return (uint32)-1;
+        if (result == BITMAP_FULL)
+            continue;
+        return sb.data_firstblock + offset + index;
     }
     return (uint32)-1;
 }
@@ -84,37 +110,56 @@ uint32 bitmap_alloc_inode()
             break;
 
         uint32 valid_count = MIN(BIT_PER_BLOCK, sb.total_inodes - offset);
-        uint32 index = bitmap_search_and_set(sb.inode_bitmap_firstblock + block, valid_count);
-        if (index != (uint32)-1)
-            return offset + index;
+        uint32 index;
+        bitmap_result_t result = bitmap_search_and_set(
+            sb.inode_bitmap_firstblock + block, valid_count, &index);
+        if (result == BITMAP_ERROR)
+            return (uint32)-1;
+        if (result == BITMAP_FULL)
+            continue;
+        return offset + index;
     }
     return (uint32)-1;
+}
+
+/* 尝试释放一个block, 将data_bitmap对应bit设为0; 成功返回true */
+bool bitmap_try_free_block(uint32 block_num)
+{
+    if (block_num < sb.data_firstblock)
+        return false;
+
+    uint32 index = block_num - sb.data_firstblock;
+    if (index >= sb.data_blocks)
+        return false;
+
+    uint32 bitmap_block = sb.data_bitmap_firstblock + index / BIT_PER_BLOCK;
+    return bitmap_clear(bitmap_block, index % BIT_PER_BLOCK);
 }
 
 /* 释放一个block, 将data_bitmap对应bit设为0 */
 void bitmap_free_block(uint32 block_num)
 {
-    if (block_num < sb.data_firstblock ||
-        block_num >= sb.data_firstblock + sb.data_blocks)
-        return;
+    (void)bitmap_try_free_block(block_num);
+}
 
-    uint32 index = block_num - sb.data_firstblock;
-    uint32 bitmap_block = sb.data_bitmap_firstblock + index / BIT_PER_BLOCK;
-    bitmap_clear(bitmap_block, index % BIT_PER_BLOCK);
+/* 尝试释放一个inode, 将inode_bitmap对应bit设为0; 成功返回true */
+bool bitmap_try_free_inode(uint32 inode_num)
+{
+    if (inode_num >= sb.total_inodes)
+        return false;
+
+    uint32 bitmap_block = sb.inode_bitmap_firstblock + inode_num / BIT_PER_BLOCK;
+    return bitmap_clear(bitmap_block, inode_num % BIT_PER_BLOCK);
 }
 
 /* 释放一个inode, 将inode_bitmap对应bit设为0 */
 void bitmap_free_inode(uint32 inode_num)
 {
-    if (inode_num >= sb.total_inodes)
-        return;
-
-    uint32 bitmap_block = sb.inode_bitmap_firstblock + inode_num / BIT_PER_BLOCK;
-    bitmap_clear(bitmap_block, inode_num % BIT_PER_BLOCK);
+    (void)bitmap_try_free_inode(inode_num);
 }
 
-/* 打印某个bitmap中所有分配出去的bit */
-void bitmap_print(bool print_data_bitmap)
+/* 打印某个bitmap中所有分配出去的bit; 成功遍历返回true */
+bool bitmap_try_print(bool print_data_bitmap)
 {
     uint32 first_block, bitmap_blocks, total_bits;
     uint32 global_base, current_bit = 0;
@@ -145,7 +190,7 @@ void bitmap_print(bool print_data_bitmap)
         buffer_t *buf = buffer_get(bitmap_block_num);
         if (buf == NULL) {
             printf("buffer_get failed\n");
-            return;
+            return false;
         }
 
         // 遍历该 block 中的有效 bit
@@ -165,4 +210,11 @@ void bitmap_print(bool print_data_bitmap)
         buffer_put(buf);
     }
 	printf("over!\n\n");
+    return true;
+}
+
+/* 打印某个bitmap中所有分配出去的bit */
+void bitmap_print(bool print_data_bitmap)
+{
+    (void)bitmap_try_print(print_data_bitmap);
 }
