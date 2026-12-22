@@ -51,6 +51,7 @@
 | 2026-12-22 | 修复 buffer 耗尽时 bitmap 操作失败但系统调用仍返回成功的问题 | `src/kernel/fs/bitmap.c`、`src/kernel/fs/method.h`、`src/kernel/syscall/sysfunc.c`、`docs/ai-usage.md` | 核查并落实 A–D 方案：`bitmap_clear` 返回 bool、新增带返回值的 `bitmap_try_free_block/inode` 与 `bitmap_try_print` 兼容包装、系统调用将失败传播为 `-1`、内部 `bitmap_search_and_set` 区分 `BITMAP_FOUND/FULL/ERROR`；在独立临时副本验证 buffer 耗尽、释放重试、flush 后复用、重复/越界释放、跨 bitmap block 扫描及官方测试 1/3/2；不执行 git 操作 | `bitmap.c` 新增 `bitmap_result_t` 与三态搜索、`bitmap_clear` 返回 bool（buffer 获取失败或已空闲返回 false 且所有成功获取路径均 `buffer_put`）、`bitmap_try_free_block/inode` 及原 void 包装、`bitmap_try_print` 成功遍历返回 true/失败打印后返回 false；`method.h` 声明新接口；`sysfunc.c` 的 `sys_free_block/sys_free_inode/sys_show_bitmap` 传播成功 0/失败 -1 | 已按最小范围实现并验证，等待人工审查；保留教师原公共 void 接口、跨块扫描/最后有效位逻辑/原打印格式、断言和 `-Werror`；未修改官方测试、`virtio.c`、Makefile、`前置Spec.md`、默认 `N_BUFFER`、`initcode.c`；未执行 git add/commit/push | 临时副本 `N_BUFFER_TEST=8` 自定义测试 `bitmap_status_test: PASS`：8 个 buffer 全活跃时 `free_block/free_inode/show_bitmap` 均返回 -1 且打印 `buffer_get failed`，`show_buffer` 保持 8 active/0 inactive；释放 buffer 后重试成功，flush 后位图清空并可重新申请 1067 与 inode 0；重复释放返回 -1、越界返回 -1 且位图不变；写满首块 bitmap 后分别扫描到下一块返回数据块 33835、inode 32768；`alloc_exhaust_test: PASS`；官方测试 1/3/2 通过 |
 | 2026-12-22 | 修复同一进程重复获取尚未归还 buffer 的自死锁 | `src/kernel/fs/buf.c`、`docs/ai-usage.md` | 核查睡眠锁/自旋锁/proc 睡眠唤醒锁顺序，判断 recommended active hit 检查 `sleeplock_holding` 方案是否安全；在 `buffer_get` active hit 分支先检查当前进程是否已持有目标睡眠锁，若已持有则释放 `lk_buf_cache` 返回 `NULL`；验证同进程重复获取、bitmap 间接获取、跨进程等待交接及官方测试 1/3/2；保留已有 bitmap 修复，不执行 git 操作 | 确认不存在 `slk.lock → lk_buf_cache` 反向嵌套，新增 `lk_buf_cache → slk.lock` 顺序安全；`buf.c` 在 active hit 修改 `ref`/LRU 前加入 `sleeplock_holding(&node->buf.slk)` 检查，命中则释放全局自旋锁返回 `NULL`，不改变其他路径 | 已按推荐最小方案实现并验证，等待人工审查；未改睡眠锁为递归、未直接返回已持有指针、未加忙等待/新全局锁、未改 LRU 规则/断言/官方测试/前置Spec；保留此前 bitmap 错误传播修改；未执行 git add/commit/push | `N_BUFFER_TEST=8` 临时副本 `self_reget_test: PASS`（同进程重复获取 5000/已持有中间块 5001 均立即 -1，show_buffer active 顺序 5000/5001/5002 且 ref 均 1，读写/put/重获取正常）；`indirect_bitmap_test: PASS`（持 bitmap block 时 alloc/free/show 均 -1 并输错，put 后正常）；`cross_proc_test: PASS`（子进程等待父进程 put 后获得 block 6000）；官方测试 1/3/2 通过 |
 | 2026-12-22 | 修复教师 mkfs 辅助程序 `block_read` 误用 `write` 的最小语义错误 | `src/mkfs/mkfs.c`、`docs/ai-usage.md` | 在保留 434d5f7 的 `off_t` 偏移修复前提下，仅将 `block_read` 中误用的 `write(disk_fd, buf, BLOCK_SIZE)` 改为 `read(disk_fd, buf, BLOCK_SIZE)`；不改变 `block_write`、布局/常量/内核/驱动/Makefile/测试；更新台账且不执行 git 操作 | 确认问题来自教师原始辅助程序且主流程未调用 `block_read`；仅修改 `src/mkfs/mkfs.c` 第 57 行一个调用，保留 `off_t offset` 与 `lseek` 校验及其余逻辑 | 已按单行最小修改并验证，等待人工审查；未修改 `block_write`、`off_t` 修复、超级块、磁盘布局、`mkfs.h`、内核、VirtIO、Makefile、官方测试或格式；未执行 git add/commit/push | `gcc -Werror -Wall -I.` 编译通过；临时主机测试 `host_block_read_test: PASS`（block_read block 1048576/2 正确读入调用者缓冲且磁盘不变，block_write block 3 仍正常）；mkfs 主流程 fresh 镜像逻辑大小 `5373079552` 字节、超级块 `magic=0x12341234/block_size=4096/total_blocks=1311787` 正常；临时文件已清理 |
+| 2026-12-22 | 整理 Lab7 实验报告、正式提交材料、自主测试与真实截图 | `docs/lab-7.md`、`docs/lab-7需提交文件/`、`docs/ai-usage.md` | 依据 Lab6 组织方式、Lab7 README/前置Spec/源码/真实 Git 历史，创建实验报告、提交模板、prompts、reflection、自主测试源码与说明、前置Spec副本及官方/自主测试截图；在独立临时副本用最终提交 ceb3248 运行官方测试 1/3/2 与自主测试并更新台账；不执行 git 操作 | 创建 `docs/lab-7.md`（13 章覆盖目标、环境、原理、磁盘/mkfs、VirtIO、buffer/LRU、bitmap、11 系统调用、5 项问题修复、官方/自主测试与总结）；建立 `docs/lab-7需提交文件/` 与 `tests/`，编写 prompts/reflection/self-test/Spec提交模板，原样复制前置Spec；将真实 QEMU 日志按 Lab5/Lab6 终端面板风格渲染为 5 张 PNG | 已完成文档、测试与截图并等待人工审查；未修改 `src/`、`Makefile`、`common.mk`、`kernel.ld`、`README.md`、根目录 `前置Spec.md`/`Spec提交模板.md`、Lab1–6 文档/材料或默认 `N_BUFFER`/`initcode.c`；模板组员信息按实际单人完成填写为惠子谋（D1、D2、D3，全部实现/审查/测试）；未执行 git add/commit/push | 临时副本 clean build 通过；测试 1 输出完整布局与 `hello, world!`，测试 2 bitmap 输出正常，测试 3 `state-1`～`state-6` 与 `ABCDEFGH` 正常，自主测试输出 `self-test fails: 0`/`self-test: ALL PASS`；每次 fresh 镜像逻辑大小 `5373079552` 字节；`cmp` 确认前置Spec副本与根目录一致；5 张 PNG 存在且为真实输出渲染；报告图片链接均有效 |
 
 ## 4. 单次协作详细记录模板
 
@@ -624,6 +625,38 @@
   - 本轮未重新运行 QEMU 官方测试（仅修改未被主流程调用的辅助函数，未改内核、测试入口或默认配置）。
 - **未覆盖/剩余风险**：`block_read` 的短读/中断重试策略仍保持教师原有单次 `read` 检查，未引入循环读取（超出单行最小修复范围）；`mkfs` 主流程及官方测试目前未调用 `block_read`，后续如有调用需关注错误路径的 `perror("lsek")` 原拼写保留。未测试 32 位主机 ABI。
 - **关联**：本记录 `AI-20261222-09`；相关记录 `AI-20261222-06`（报告该问题、保留未修）、`AI-20261222-07`、`AI-20261222-08`；分支 `lab-7`；基准提交 `feef6b0`；文件 `src/mkfs/mkfs.c`、`docs/ai-usage.md`；本轮尚未创建提交。
+
+### AI-20261222-10 · 2026-12-22 · 整理 Lab7 实验报告、提交材料、自主测试与截图
+
+- **版本与范围**：`lab-7` 分支，最终编码提交 `ceb3248`；本轮仅整理文档、正式提交材料、真实测试日志和截图，不修改内核源码、辅助工具、构建配置、教师文档或既有 Lab1–6 材料。新建 `docs/lab-7.md` 与 `docs/lab-7需提交文件/` 下各提交文件，并更新本台账。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求对照 `CLAUDE.md`、Lab7 `README.md`、`前置Spec.md`、`Spec提交模板.md`、`Spec-Coding说明.md`、Lab6 报告与提交材料以及当前真实源码和 Git 历史，创建完整 Lab7 实验报告、前置Spec副本、提交模板、至少两次但本次整理为 6 节的 AI 协作摘要、反思、自主测试、官方/自主测试截图并更新 `docs/ai-usage.md`；要求不继续扩大内核代码修改范围、不伪造截图或测试结果，正式仓库默认 `N_BUFFER` 与 `initcode.c` 保持不变，不执行 `git add`/`git commit`/`git push`。
+- **人工判断与依据**：
+  - 事实核查：逐项对照当前源码、Git 提交（`78adbaa`、`a9ca10e`、`8d65597`、`de42acf`、`434d5f7`、`feef6b0`、`ceb3248`）与 `docs/ai-usage.md`，在报告中区分教师直接提供的 VirtIO 驱动/mkfs/骨架、Lab1–6 继承代码、本组 Lab7 实现和后续修复，未把教师驱动描述为本组从零实现。
+  - 环境与截图方式：实测主机 Ubuntu 22.04.5 LTS、GCC/riscv64 GCC 11.4.0、QEMU 5.1.0、`CPUNUM=2`、`-m 128M`；当前仅安装 GCC 11.4.0，报告与反思中明确说明 GCC 14 未在本机安装，未把其他环境测试写成本机结果。按用户最后要求采用与 Lab5/Lab6 相同的真实日志渲染截图方式，未使用教师参考图片，未生成空白或伪造截图。
+  - 提交材料：原样复制根目录 `前置Spec.md` 到提交目录并用 `cmp` 确认一致；`Spec提交模板.md` 保留教师原有清单；用户确认课程允许单人完成，实际由仓库既有记录中的“惠子谋”一人完成全部 Spec 决策、实现、AI 协作审查与测试验证，按单人组员信息填写。
+  - 自主测试：按用户建议设计“Buffer 资源耗尽情况下的 Bitmap 错误传播与资源恢复测试”，验证 D2/D3；测试源码仅在独立临时副本执行，`self-test.md` 中嵌入的源码与实际执行源码一致，没有用户态标准库或内核特判。
+- **AI 成果**：
+  - 新建 `docs/lab-7.md`（13 章）：实验目标、环境、内容与来源划分、模块设计、磁盘布局与 mkfs 两处修复、VirtIO 与中断/睡眠协作、Buffer Cache/LRU 与锁、Bitmap 与三态错误传播、11 个系统调用表、5 项实际问题与解决过程、官方测试 1/2/3 分析、自主测试及总结。
+  - 新建 `docs/lab-7需提交文件/`：
+    - `前置Spec.md`：从根目录原样复制，`cmp` 一致；
+    - `Spec提交模板.md`：填写组员信息与待确认项，必交文件清单按实际存在情况勾选；
+    - `prompts.md`：6 组关键 AI 协作摘要（骨架合并、阶段 1/2、阶段 3、用户栈与 buffer 失败路径、bitmap 错误传播与自死锁、mkfs 两处修复）；
+    - `reflection.md`：围绕测试 3 用户栈按需扩展问题记录现象、根因、分类、`uvm_copy_pte`/`uvm_ustack_grow` 修复和回归；
+    - `tests/self-test.md`：测试名称、目的、Spec 决策、原理、环境、完整实际源码、步骤、预期、96 行实际输出、分析、结论和截图引用；
+    - `tests/official-test-1.png`（752×398）、`official-test-2.png`（1186×734）、`official-test-3-01.png`（752×1574）、`official-test-3-02.png`（731×1046）、`self-test.png`（752×2390），均由本次真实 QEMU 日志按 Lab6 终端面板样式渲染。
+  - 更新 `docs/ai-usage.md`：追加汇总表行及本记录。
+- **人工处置**：已创建全部要求的文档、材料与真实测试截图，等待人工审查和最终提交；未修改 `src/` 下任何源码、`Makefile`、`common.mk`、`kernel.ld`、`README.md`、根目录 `前置Spec.md`/`Spec提交模板.md`、Lab1–6 报告或提交材料、默认 `N_BUFFER` 与 `initcode.c`；未执行 `git add`、`git commit`、`git push`。
+- **验证**：
+  - 在独立临时副本以最终提交 `ceb3248` 逐个测试前执行 clean 并生成 fresh `disk.img`（逻辑大小 `5373079552` 字节），构建日志均输出 `Preparing disk.img...` 与 `===== make success! =====`；
+  - 官方测试 1 实际输出完整 `disk layout information`（super block block[0]、inode bitmap block[1 - 2]、inode region block[3 - 1026]、data bitmap block[1027 - 1066]、data region block[1067 - 1311786]、`total size = 5124 MB`、`total inode = 65536`）及 `hello, world!`；
+  - 官方测试 2 实际输出 data bitmap `1067..1086`、释放偶数下标后 `1068/1070/.../1086`、全部释放为空，inode bitmap `0..19`、释放为空；
+  - 官方测试 3（`N_BUFFER_TEST=8`）实际输出 103 行有效日志，`state-1`～`state-6`、`write data: ABCDEFGH`、`read data: ABCDEFGH` 完整且无 panic/`buffer_get failed`；用户栈正常扩展打印 `ustack_npage: 1 -> 2/3`；报告中的状态表按实际日志填写；
+  - 自主测试（`N_BUFFER_TEST=8`）实际输出 96 行，最终 `self-test fails: num = 0` 与 `self-test: ALL PASS`，验证 8 buffer 全活跃时 get/free/show/alloc 失败、归还 buffer 后失败位仍保持、重试释放成功、重复释放失败、flush 后位图为空、重新申请得到 1067/inode 0；
+  - 前置Spec副本与根目录 `cmp` 一致；报告与 self-test.md 的图片相对链接均指向存在的 PNG；5 张 PNG 文件均存在且非空；
+  - 本轮仅新增文档/截图并修改 `docs/ai-usage.md`，未触碰源码；临时构建目录、日志和辅助脚本已清理。
+- **未覆盖/说明**：用户已确认课程允许单人完成，仓库现有记录确认成员“惠子谋”一人完成全部工作，提交模板已按单人信息填写；当前环境为 GCC 11.4.0，未在 GCC 14 上直接运行官方测试（报告已如实说明，仅使用合法未映射栈页回归对照）；截图使用真实日志渲染，若课程要求真实桌面终端抓屏需本人按现有输出重新截取。
+- **关联**：本记录 `AI-20261222-10`；相关记录 `AI-20261222-09`、`AI-20261222-08`、`AI-20261222-07`、`AI-20261222-06`、`AI-20261222-05`、`AI-20261222-04`、`AI-20261222-03`、`AI-20261222-02`、`AI-20261222-01`、`AI-20261221-08`；分支 `lab-7`；最终编码基准提交 `ceb3248`；新建 `docs/lab-7.md`、`docs/lab-7需提交文件/`，修改 `docs/ai-usage.md`；未创建提交。
 
 ### 记录 N：<任务名称>
 
