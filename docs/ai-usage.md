@@ -59,6 +59,9 @@
 | 2026-12-22 | 实现 Lab8 阶段 3：目录项查找、创建与删除 | `src/kernel/fs/dentry.c`、`docs/ai-usage.md` | 在阶段 2 基础上实现单 block 目录的 dentry_search/create/delete，暂不实现路径解析；覆盖空槽判断、完整名称匹配、重名/空间/名称检查、size 维护及 buffer 写回 | 实现 `dentry_search` 按 `name[0] != 0` 识别有效槽并用 `strncmp(..., MAXLEN_FILENAME)` 完整匹配，返回 inode_num 或 INVALID_INODE_NUM；`dentry_create` 检查名称合法性并分配/清零空目录块或复用首个空槽，写回目录块，仅在偏移超过旧 size 时更新 size 并 `inode_rw(ip, true)`；`dentry_delete` 清空完整槽位、收缩末尾连续空槽并返回原 inode_num；所有 buffer 路径均释放 | 已实现阶段 3 目录项操作，等待人工审查；未实现 `__path_to_inode`/路径接口、未修改 inode/其他阶段、未执行 git add/commit/push；用户要求暂不运行官方测试 | `riscv64-linux-gnu-gcc` 以 `common.mk` 相同参数编译 `src/kernel/fs/dentry.c`，仅后续路径 TODO 的 `__path_to_inode` 无返回与 `get_element` 未使用告警，临时放宽该两项告警后编译通过；`git -c core.whitespace=cr-at-eol diff --check` 通过；未运行 QEMU/官方测试 |
 | 2026-12-22 | 实现 Lab8 阶段 4：绝对路径与父目录解析 | `src/kernel/fs/dentry.c`、`docs/ai-usage.md` | 在阶段 3 基础上实现 `__path_to_inode`，复用 `get_element`、`path_to_inode`、`path_to_parent_inode`；覆盖根路径、连续斜杠、缺失目录、中间节点非目录及父目录末级分量 | 绝对路径入口校验后从 `inode_get(ROOT_INODE)` 开始，逐层 `inode_lock` 校验目录并调用 `dentry_search`，先 `inode_get` 下一引用再 unlock/put 当前节点；父目录模式在最后分量处校验当前目录并直接返回、不要求末级存在；根路径普通查找返回根 inode、父目录查找释放引用返回 NULL；所有失败路径解锁并释放当前引用 | 已实现阶段 4 路径解析，等待人工审查；未修改已有 dentry/inode 正确接口、未引入相对路径功能、未执行 git add/commit/push；用户要求暂不运行官方测试 | `riscv64-linux-gnu-gcc` 以 `common.mk` 相同 `-Wall -Werror` 参数编译完整 `src/kernel/fs/dentry.c` 通过；静态复核各成功/失败分支锁与引用平衡；`git -c core.whitespace=cr-at-eol diff --check` 通过；未运行 QEMU/官方测试 |
 | 2026-12-22 | 完善 Lab8 初始化并运行四组官方测试 | `src/kernel/fs/fs.c`（检查）、`docs/lab-8-test-logs/`、`docs/ai-usage.md` | 检查前四阶段 TODO 与 fs_init 初始化顺序，按 README 原文四组测试在临时副本使用 fresh 磁盘镜像逐组构建运行，对照 picture/test-1..4.png 并保存串口日志 | 确认现有 `fs_init` 已保留 buffer_init/超级块检查并在测试前调用 `inode_init()`；提取 README 四组测试原样插入临时 `fs.c`，保留 mkfs off_t 修复，使用 `make build`/`make run` 与项目 QEMU 配置依次运行；四组输出均与参考图一致，无需修复源码；保存四份完整纯串口日志 | 已按 README 原文运行四组官方测试并等待大文件测试完整结束；未修改正式源码、官方测试、断言、`-Werror` 或默认入口；正式代码 `make build` 成功并清理生成物；未执行 git add/commit/push | 四组临时镜像均为 `5373079552` 字节 fresh 镜像；测试 1/2/3/4 均输出完整 `test begin/end`，无 panic/断言失败，关键 bitmap/index/size/目录项/路径数据与 picture 参考一致；正式构建输出 `===== make success! =====`；日志见 `docs/lab-8-test-logs/test-1.log`～`test-4.log` |
+| 2026-12-23 | 修复 Lab8 inode 并发删除/创建竞争导致的 duplicate inode panic | `src/kernel/fs/inode.c`、`docs/ai-usage.md` | 区分同编号 busy 且 ref=0 的删除中槽位与真正活跃重复缓存；inode_create 等待删除完成并重新扫描，保留已申请 inode 编号；检查等待/唤醒、锁序与忙标记清除时序，并做定向并发验证 | `inode_create` 增加 `deleting_ip`：busy 同编号 ref==0 等待其 `slk` 后重新扫描，busy ref>0 或非 busy active 同编号仍 panic；将 `inode_busy[idx]=false` 移到释放 `slk` 之前（inode_create/inode_put），等待时先释放 `lk_inode_cache` 再调用睡眠锁 acquire/release；`inode_num` 仅在循环外申请一次 | 已按最小范围修复，保留真正重复缓存检查，未改接口、`inode_delete` 释放逻辑或公共头文件；等待人工审查；未执行 git add/commit/push | `riscv64-linux-gnu-gcc` 以项目 `-Wall -Werror` 等参数编译 `inode.c` 通过；临时宿主 pthread 定向验证实际 `inode.c` 修复前后：修复前在 bitmap 释放后窗口触发 `PANIC: inode_create: duplicate inode in cache` 退出 2，修复后 `race_test: PASS waited_ms=200 alloc_calls=2 inode_num=3`（等待删除完成复用 inode3，无重复 bitmap 申请）；未重跑 QEMU 官方测试 |
+| 2026-12-23 | 修复 Lab8 超长路径分量截断误匹配问题 | `src/kernel/fs/dentry.c`、`docs/ai-usage.md` | 在 `__path_to_inode` 每轮调用 `get_element` 前检查原始路径分量长度，分量长度 >= MAXLEN_FILENAME 时释放当前 inode 引用并返回 NULL；普通路径与父目录查找含末级分量均生效 | 在 `__path_to_inode` 循环内跳过连续 `/` 后扫描原始分量到 `/` 或 `\0`，长度 >=60 立即 `inode_put(cur)` 返回 NULL；保留教师 `get_element` 及根路径/连续斜杠/父目录语义；59 字节名称继续正常查找 | 已按最小范围修改并等待人工审查；未改 `get_element`、公共接口或其他模块；未执行 git add/commit/push | `dentry.c` 以项目 `-Wall -Werror` 等参数编译通过；临时内核 QEMU 定向测试：59 字节名称普通/父目录查找 PASS，60 字节同前缀名称两种查找均拒绝，root 引用计数保持 1；未重跑完整官方测试 |
+| 2026-12-23 | 完善 Lab8 目录项 inode 编号合法性检查 | `src/kernel/fs/dentry.c`、`docs/ai-usage.md` | 在 dentry_create 插入前检查 inode_num < sb.total_inodes，在 __path_to_inode 取得 dentry_search 结果后、inode_get 前检查编号范围；保留 ROOT_INODE=0 合法性 | 增加 `extern super_block_t sb;`；dentry_create 非法编号直接返回 `(uint32)-1` 且不分配/修改；路径查找对 INVALID_INODE_NUM 或越界编号解锁并 put 当前 inode 返回 NULL；未做 bitmap 扫描 | 已按最小范围修改并等待人工审查；未改 get_element/接口/正常语义；未执行 git add/commit/push | `dentry.c` 编译通过；临时内核 QEMU 测试验证非法编号无法插入、根目录内容/size/bitmap 不变、空目录不分配块、ROOT_INODE=0 可插入、越界路径项查找失败且引用平衡；未重跑完整官方测试 |
 
 ## 4. 单次协作详细记录模板
 
@@ -800,6 +803,72 @@
   - 测试 4：`get a name = file.txt`，`file.txt`（inode5、size22、index[0]=1076）、`aaabb`（inode4、size64、index[0]=1075），读回 `This is file context!`，与参考图一致。
   - 四组日志均完整包含 `test begin` 至 `test end`，无 `panic!`、断言失败或异常输出；正式工作区 `make -s build` 返回 `===== make success! =====`，随后清理了 `target/` 与 `src/user/initcode.h` 等生成物。
 - **关联**：本记录 `AI-20261222-17`；相关记录 `AI-20261222-16`、`AI-20261222-15`、`AI-20261222-14`、`AI-20261222-13`；分支 `lab-8`；起点提交 `2d1735c`；新增日志目录 `docs/lab-8-test-logs/`，修改 `docs/ai-usage.md`；本轮尚未创建提交。
+
+### AI-20261223-01 · 2026-12-23 · 修复 Lab8 inode 并发删除/创建竞争窗口
+
+- **版本与范围**：`lab-8` 分支，起点提交 `0e35948`；修复 `src/kernel/fs/inode.c` 中 `inode_put` 删除释放 inode bitmap 后、`inode_busy` 尚未清除期间，并发 `inode_create` 复用相同 inode 编号误触发 `duplicate inode in cache` panic；不改变接口，不删除真正异常重复缓存检查。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求重点检查 `inode_create`、`inode_put`、`inode_delete` 及 `inode_busy[]` 管理逻辑：区分正在删除与真正活跃重复缓存；对同编号 busy/ref=0 槽位参考 `inode_get` 释放 `lk_inode_cache` 后等待删除完成再扫描；等待期间保留已申请 inode 编号；保留异常重复检查；检查等待/唤醒避免忙等、丢失唤醒、死锁及持自旋锁阻塞；最小修改并做定向验证，说明修复前后时序。
+- **人工判断与依据**：
+  - 竞争时序（修复前）：删除者 `inode_put` 持 `slk` 进入 `inode_delete` → `bitmap_try_free_inode` 释放 inode 位 → 创建者 `bitmap_alloc_inode` 取得同编号 → `inode_create` 扫描到 `inode_busy=true` 且 ref=0 的旧槽并误判 `duplicate` → panic；此时删除者尚未返回清除 `inode_busy`。
+  - 等待协议：等待者先释放 `lk_inode_cache`，通过旧槽 `slk` 的 `sleeplock_acquire/release` 等待删除完成，循环重新扫描；不持全局自旋锁睡眠，不重复申请 inode bitmap。
+  - 清除时序：将 `inode_busy[idx]=false` 置于 `slk` 释放之前（删除者和创建者初始化完成路径均如此），确保唤醒等待者时不会观察到过期 busy 状态。
+- **AI 成果**：
+  - `inode_create` 新增 `deleting_ip`：`inode_busy[i] && inode_num == inode_num && ref == 0` 记录为正在删除；同编号 `inode_busy && ref>0` 或非 busy `ref>0` 仍判为真正活跃重复对象并保留 `panic("inode_create: duplicate inode in cache")`。
+  - 存在 `deleting_ip` 时释放 `lk_inode_cache`，对其 `slk` 执行 `sleeplock_acquire`/`sleeplock_release` 后 `continue` 重扫；`bitmap_alloc_inode` 仍在循环外只调用一次。
+  - `inode_create` 初始化完成与 `inode_put` 删除完成路径均先持 `slk` 清除 `inode_busy[idx]`，再调用 `sleeplock_release`；`inode_delete` 保持原有释放数据块/索引块/inode bitmap 与失效逻辑。
+- **人工处置**：已完成最小必要修复，保留公共接口与真正重复缓存检测，未修改其他模块、测试或构建配置；等待人工审查；未执行 `git add`/`git commit`/`git push`。
+- **验证**：
+  - 编译检查：`riscv64-linux-gnu-gcc` 使用 `common.mk` 相同 `-Wall -Werror` 等参数编译 `src/kernel/fs/inode.c` 通过；`git -c core.whitespace=cr-at-eol diff --check` 通过。
+  - 定向并发验证（临时目录 `/tmp/inode-race`，不加入仓库）：用项目 fake 内核桩编译实际 `inode.c`（修复前取 `git show HEAD:src/kernel/fs/inode.c`，修复后取当前工作区），线程模拟删除者；fake `bitmap_try_free_inode` 清除 inode3 位后设置窗口标志并睡眠 200ms，主线程收到标志后调用 `inode_create`，验证旧槽 `busy/ref=0` 窗口行为。
+    - 修复前：主线程扫描到同编号 busy 槽立即 `PANIC: inode_create: duplicate inode in cache`，退出码 2。
+    - 修复后：主线程先等待删除者完成（`slk` 睡眠锁阻塞约 200ms），重新扫描后复用 inode3；输出 `race_test: PASS waited_ms=200 alloc_calls=2 inode_num=3`，退出码 0，确认等待期间未重复调用 `bitmap_alloc_inode`。
+  - 锁序与唤醒静态检查：等待路径释放 `lk_inode_cache` 后才调用睡眠锁；`inode_put`/`inode_create` 的 `slk -> lk_inode_cache` 顺序与 `inode_print` 一致；无持自旋锁阻塞；未发现丢失唤醒路径。
+  - 未重新运行 QEMU 官方测试（本轮仅针对并发删除/创建窗口与编译检查）。
+- **关联**：本记录 `AI-20261223-01`；相关记录 `AI-20261222-17`、`AI-20261222-13`；分支 `lab-8`；起点提交 `0e35948`；文件 `src/kernel/fs/inode.c`、`docs/ai-usage.md`；本轮尚未创建提交。
+
+### AI-20261223-02 · 2026-12-23 · 修复 Lab8 超长路径分量截断误匹配
+
+- **版本与范围**：`lab-8` 分支，起点提交 `0e35948`（当前工作区包含上一项 inode 并发修复）；仅修改 `src/kernel/fs/dentry.c` 的 `__path_to_inode`，不修改教师 `get_element`、公共接口或其他模块；追加 `docs/ai-usage.md` 本记录。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户指出 `get_element` 用 `MIN(len, MAXLEN_FILENAME-1)` 截断路径分量，超过 59 字节的名称可能错误匹配已有 59 字节同前缀文件；要求每轮调用 `get_element` 前跳过连续 `/` 检查原始分量实际长度，长度 >= `MAXLEN_FILENAME` 时释放当前 inode 引用并返回 NULL，普通查找和父目录查找（包括最后一个分量）均执行该检查；尽量保留 `get_element` 及根路径/连续斜杠/父目录语义；验证 59 字节正常、60 字节同前缀普通及父目录查找失败且无引用泄漏。
+- **AI 成果**：
+  - 在 `__path_to_inode` 的每轮循环、调用 `get_element(path, name)` 之前，使用指针 `component` 跳过连续 `/`，再扫描到下一个 `/` 或 `\0` 得到原始分量长度；
+  - 当 `component_end - component >= MAXLEN_FILENAME`（60）时执行 `inode_put(cur)` 释放当前引用并返回 `NULL`，不调用 `get_element`、不截断、不查询目录项；
+  - 该检查位于根路径处理、父目录末级分支和普通逐层查找之前，因此普通/父目录、末级/中间分量全部生效；59 字节分量继续由原 `get_element` 正常复制；`get_element` 未修改。
+- **人工处置**：已按最小范围实现，等待人工审查；未修改 `get_element`、dentry 其他函数、inode 模块或公共接口；未执行 `git add`/`git commit`/`git push`。
+- **验证**：
+  - 编译检查：`riscv64-linux-gnu-gcc` 使用与 `common.mk` 相同的 `-Wall -Werror` 等参数编译 `src/kernel/fs/dentry.c` 目标文件通过；`git -c core.whitespace=cr-at-eol diff --check` 通过。
+  - 临时内核定向验证（`/tmp/huikernel-longname-test`，不加入仓库；基于 HEAD 临时副本覆盖当前工作区 `inode.c`/`dentry.c`，在 `fs_init` 末尾插入临时测试）：创建 59 字节名称 `a...a` 的目录项；`path_to_inode` 与 `path_to_parent_inode` 对 59 字节路径均成功并返回正确 inode/名称；60 字节同前缀路径的 `path_to_inode` 与 `path_to_parent_inode` 均返回 NULL；结束后读取 `rooti->ref == 1` 验证无引用泄漏。实际串口输出：
+    - `path_to_inode 59: PASS`
+    - `path_to_parent_inode 59: PASS`
+    - `path_to_inode 60 rejected: PASS`
+    - `path_to_parent_inode 60 rejected: PASS`
+    - `root ref balance=1: PASS`
+  - 未重新运行完整官方测试；测试临时副本与日志位于 `/tmp`，未加入仓库。
+- **关联**：本记录 `AI-20261223-02`；相关记录 `AI-20261223-01`、`AI-20261222-17`、`AI-20261222-16`；分支 `lab-8`；起点提交 `0e35948`；文件 `src/kernel/fs/dentry.c`、`docs/ai-usage.md`；本轮尚未创建提交。
+
+### AI-20261223-03 · 2026-12-23 · 完善 Lab8 目录项 inode 编号合法性检查
+
+- **版本与范围**：`lab-8` 分支，起点提交 `0e35948`（工作区包含此前 inode 并发修复与超长路径分量检查）；本轮仅修改 `src/kernel/fs/dentry.c`，追加 `docs/ai-usage.md` 记录。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求完善 Lab8 目录项管理中的 inode 编号合法性检查：参考 `inode.c` 按需声明 `extern super_block_t sb`；`dentry_create` 在分配数据块或修改目录前检查 `inode_num >= sb.total_inodes`，非法返回 `(uint32)-1`；`__path_to_inode` 在 `dentry_search` 返回值后、`inode_get` 前检查越界，非法时 unlock/put 当前 inode 并返回 NULL；保留 `ROOT_INODE==0` 合法，不引入 inode bitmap 扫描、不改变接口和正常语义。
+- **AI 成果**：
+  - `src/kernel/fs/dentry.c:3` 增加 `extern super_block_t sb;`。
+  - `dentry_create` 在目录类型断言之后、任何数据块分配/目录修改之前检查 `if (inode_num >= sb.total_inodes) return (uint32)-1;`。
+  - `__path_to_inode` 对 `dentry_search` 返回值判断 `next_inode_num == INVALID_INODE_NUM || next_inode_num >= sb.total_inodes`，失败路径执行 `inode_unlock(cur)`、`inode_put(cur)` 后返回 `NULL`。
+  - `ROOT_INODE`（0）仍满足 `0 < sb.total_inodes`，可正常作为目录项 inode 编号；未增加 bitmap 扫描，未修改 `get_element`、接口或其他正常语义。
+- **人工处置**：已按最小范围实现，等待人工审查；未修改其他函数、公共接口或构建配置；未执行 `git add`/`git commit`/`git push`。
+- **验证**：
+  - 编译检查：`riscv64-linux-gnu-gcc` 使用与 `common.mk` 相同的 `-Wall -Werror` 等参数编译 `src/kernel/fs/dentry.c` 通过；`git -c core.whitespace=cr-at-eol diff --check` 通过。
+  - 临时内核定向验证（`/tmp/huikernel-inodenum-test`，不加入仓库；基于 HEAD 临时副本覆盖当前工作区 `inode.c`/`dentry.c`，在 `fs_init` 中插入测试）：在根目录尝试 `dentry_create(rooti, sb.total_inodes, ...)` 与 `INVALID_INODE_NUM` 均返回 `(uint32)-1`，目录数据块内容 hash、`size`、inode/data bitmap hash 均保持不变；空目录非法编号插入失败且 `index[0]==0`、不分配数据块，data bitmap 不变；`dentry_create(empty, ROOT_INODE, "rootlink")` 成功返回偏移 0 且搜索返回 inode 0；向目录写入越界 inode_num 后 `path_to_inode` 返回 NULL，root/当前目录引用计数保持平衡。实际串口输出：
+    - `root invalid rejection + unchanged content/size/bitmap: PASS`
+    - `empty dir invalid rejection + no data block alloc: PASS`
+    - `legal ROOT_INODE dentry_create: PASS`
+    - `path invalid inode rejection: PASS`
+    - `reference balance after invalid path: PASS`
+  - 按任务要求未重新运行完整官方测试；临时测试目录与日志位于 `/tmp`，未加入仓库。
+- **关联**：本记录 `AI-20261223-03`；相关记录 `AI-20261223-02`、`AI-20261223-01`、`AI-20261222-17`；分支 `lab-8`；起点提交 `0e35948`；文件 `src/kernel/fs/dentry.c`、`docs/ai-usage.md`；本轮尚未创建提交。
 
 ### 记录 N：<任务名称>
 

@@ -1,5 +1,7 @@
 #include "mod.h"
 
+extern super_block_t sb;
+
 /*
 	出于简化目的的假设:
 	如果inode_disk.type == INODE_TYPE_DIR
@@ -59,6 +61,8 @@ uint32 dentry_create(inode_t *ip, uint32 inode_num, char *name)
 	assert(sleeplock_holding(&ip->slk), "dentry_create: slk not held");
 	assert(ip->disk_info.type == INODE_TYPE_DIR, "dentry_create: not dir");
 
+	if (inode_num >= sb.total_inodes)
+		return (uint32)-1;
 	if (name == NULL)
 		return (uint32)-1;
 
@@ -275,6 +279,18 @@ static inode_t* __path_to_inode(char *path, char *name, bool find_parent_inode)
 	inode_t *cur = inode_get(ROOT_INODE);
 
 	while (1) {
+		/* 检查原始路径分量长度, 避免get_element截断后误匹配 */
+		const char *component = path;
+		while (*component == '/')
+			component++;
+		const char *component_end = component;
+		while (*component_end != '\0' && *component_end != '/')
+			component_end++;
+		if ((uint32)(component_end - component) >= MAXLEN_FILENAME) {
+			inode_put(cur);
+			return NULL;
+		}
+
 		char *rest = get_element(path, name);
 		if (rest == NULL) {
 			/* 根路径: 普通查找返回根, 父目录查找失败 */
@@ -306,7 +322,8 @@ static inode_t* __path_to_inode(char *path, char *name, bool find_parent_inode)
 		}
 
 		uint32 next_inode_num = dentry_search(cur, name);
-		if (next_inode_num == INVALID_INODE_NUM) {
+		if (next_inode_num == INVALID_INODE_NUM ||
+		    next_inode_num >= sb.total_inodes) {
 			inode_unlock(cur);
 			inode_put(cur);
 			return NULL;

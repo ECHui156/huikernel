@@ -464,14 +464,22 @@ inode_t *inode_create(uint16 type, uint16 major, uint16 minor)
 		inode_t *free_ip = NULL;
 		uint32 free_idx = 0;
 		inode_t *freeing_ip = NULL;
+		inode_t *deleting_ip = NULL;
 		bool duplicate = false;
 
 		spinlock_acquire(&lk_inode_cache);
 
 		for (uint32 i = 0; i < N_INODE; i++) {
 			if (inode_busy[i]) {
-				if (inode_cache[i].inode_num == inode_num)
-					duplicate = true;
+				if (inode_cache[i].inode_num == inode_num) {
+					if (inode_cache[i].ref == 0) {
+						if (deleting_ip == NULL)
+							deleting_ip = &inode_cache[i];
+					} else {
+						/* 同编号仍在活跃使用中, 属于异常的重复缓存 */
+						duplicate = true;
+					}
+				}
 				if (inode_cache[i].ref == 0 && freeing_ip == NULL)
 					freeing_ip = &inode_cache[i];
 			} else if (inode_cache[i].ref > 0 &&
@@ -486,6 +494,14 @@ inode_t *inode_create(uint16 type, uint16 major, uint16 minor)
 		if (duplicate) {
 			spinlock_release(&lk_inode_cache);
 			panic("inode_create: duplicate inode in cache");
+		}
+
+		/* 同编号槽位正在删除: 等待删除完成后再重新扫描 */
+		if (deleting_ip != NULL) {
+			spinlock_release(&lk_inode_cache);
+			sleeplock_acquire(&deleting_ip->slk);
+			sleeplock_release(&deleting_ip->slk);
+			continue;
 		}
 
 		if (free_ip != NULL) {
@@ -518,11 +534,11 @@ inode_t *inode_create(uint16 type, uint16 major, uint16 minor)
 	ip->disk_info.size = 0;
 	inode_rw(ip, true);
 	ip->valid_info = true;
-	sleeplock_release(&ip->slk);
-
+	/* 先清除忙标记再释放slk, 唤醒等待者时不会读到旧的busy状态 */
 	spinlock_acquire(&lk_inode_cache);
 	inode_busy[idx] = false;
 	spinlock_release(&lk_inode_cache);
+	sleeplock_release(&ip->slk);
 
 	return ip;
 }
@@ -594,11 +610,11 @@ void inode_put(inode_t* ip)
 	if (ip->valid_info && ip->disk_info.nlink == 0)
 		inode_delete(ip);
 	ip->valid_info = false;
-	sleeplock_release(&ip->slk);
-
+	/* 删除与失效全部完成后才清除忙标记并释放slk唤醒等待者 */
 	spinlock_acquire(&lk_inode_cache);
 	inode_busy[idx] = false;
 	spinlock_release(&lk_inode_cache);
+	sleeplock_release(&ip->slk);
 }
 
 /*
