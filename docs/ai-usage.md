@@ -54,6 +54,8 @@
 | 2026-12-22 | 整理 Lab7 实验报告、正式提交材料、自主测试与真实截图 | `docs/lab-7.md`、`docs/lab-7需提交文件/`、`docs/ai-usage.md` | 依据 Lab6 组织方式、Lab7 README/前置Spec/源码/真实 Git 历史，创建实验报告、提交模板、prompts、reflection、自主测试源码与说明、前置Spec副本及官方/自主测试截图；在独立临时副本用最终提交 ceb3248 运行官方测试 1/3/2 与自主测试并更新台账；不执行 git 操作 | 创建 `docs/lab-7.md`（13 章覆盖目标、环境、原理、磁盘/mkfs、VirtIO、buffer/LRU、bitmap、11 系统调用、5 项问题修复、官方/自主测试与总结）；建立 `docs/lab-7需提交文件/` 与 `tests/`，编写 prompts/reflection/self-test/Spec提交模板，原样复制前置Spec；将真实 QEMU 日志按 Lab5/Lab6 终端面板风格渲染为 5 张 PNG | 已完成文档、测试与截图并等待人工审查；未修改 `src/`、`Makefile`、`common.mk`、`kernel.ld`、`README.md`、根目录 `前置Spec.md`/`Spec提交模板.md`、Lab1–6 文档/材料或默认 `N_BUFFER`/`initcode.c`；模板组员信息按实际单人完成填写为惠子谋（D1、D2、D3，全部实现/审查/测试）；未执行 git add/commit/push | 临时副本 clean build 通过；测试 1 输出完整布局与 `hello, world!`，测试 2 bitmap 输出正常，测试 3 `state-1`～`state-6` 与 `ABCDEFGH` 正常，自主测试输出 `self-test fails: 0`/`self-test: ALL PASS`；每次 fresh 镜像逻辑大小 `5373079552` 字节；`cmp` 确认前置Spec副本与根目录一致；5 张 PNG 存在且为真实输出渲染；报告图片链接均有效 |
 | 2026-12-22 | 合并教师 Lab8 骨架：分类恢复本地 Lab1–7 实现并精确合入 Lab8 增量 | `README.md`、`前置Spec.md`、`src/kernel/fs/{inode.c,dentry.c,method.h,type.h,fs.c}`、`src/kernel/lib/{method.h,utils.c}`、`src/mkfs/mkfs.{c,h}`、`docs/ai-usage.md` 等 | 以 Git 代码合并专家角色分析教师 `other/lab8` 相对 `other/lab7` 与本地 HEAD 的差异，先输出分析报告，将 48 个修改/新增路径按纯新增、类别 1/2/3 分类后执行恢复与合并，并记录台账 | 确认 Lab8 核心为 inode 数据组织/生命周期、dentry/路径和 mkfs 根目录初始化；保留新增 `inode.c`/`dentry.c`，恢复 30 个被旧 skeleton 覆盖的本地文件，合并 `fs/method.h`（本地 buffer/bitmap 声明 + 教师 inode/dentry 声明）、`lib/method.h`（本地 print_lock/unlock + 教师 strlen）、`mkfs.c`（教师新 Lab8 流程 + `off_t` 偏移修复），保留 13 个教师 Lab8 文档/类型/镜像/工具文件 | 已按分类完成恢复与合并，等待人工审查；未实现 Lab8 TODO、未提交历史、未修改最终代码语义；教师删除的旧参考图保留本地；类别 2 合并结果位于工作区 | 类别 1 的 30 个文件与 HEAD 哈希一致；类别 3 的 13 个文件及新增 `inode.c`/`dentry.c` 与 `other/lab8` 哈希一致；合并后 `mkfs.c` 以 `gcc -Werror -Wall` 编译并生成 `5373079552` 字节镜像及正确超级块；保留的 `fs.c`/`buf.c`/`bitmap.c`/`utils.c` 目标编译通过；完整临时构建按预期因 Lab8 TODO 空函数 `-Werror=return-type` 失败 |
 | 2026-12-22 | 审查 Lab8 `前置Spec.md` D1–D3 六处学生填写 | `前置Spec.md`、`docs/ai-usage.md` | 检查用户已填写的 Lab8 `前置Spec.md` D1–D3 六个学生填写区域是否准确；随后按用户指令提交暂存内容 | 对照 README、`type.h`、`inode.c`、`dentry.c`、`mkfs.c`、`bitmap.c` 逐项核验：D1 逻辑块 0–9/10–2057/2058 起及 0/1/2 个索引块准确；D2 引用/睡眠锁、`valid_info` 延迟加载、`ref`/`nlink` 删除条件与删除释放准确；D3 目录类型检查、逐层查找与返回引用准确；建议补充读取 EOF 截断、明确 `inode_create` 初始有效状态、强化父目录类型检查及验证可观测项 | 仅静态审查并提出可选补强建议，未修改 `前置Spec.md`；用户保留已填写内容，随后指示提交暂存区变更（含用户暂存的 `.gdbinit` 删除） | `git diff --cached -- 前置Spec.md` 仅含六处学生填写，`git diff --cached --check` 无输出；未运行构建或测试 |
+| 2026-12-22 | 实现 Lab8 阶段 1：inode 缓存、生命周期、锁与索引块释放 | `src/kernel/fs/{inode.c,fs.c}`、`docs/ai-usage.md` | 按用户实现建议完成 inode_init/rw/get/create/dup/lock/unlock/put/delete 与 __free_data_blocks；保留 Lab7 与接口，不修改阶段 2/3 TODO，不添加临时返回值，暂不运行完整测试 | 在 `inode.c` 实现缓存槽/busy 标记、sleep 锁懒加载、写回、inode bitmap 申请/释放、最后引用按 valid_info 与 nlink 删除、递归后序释放索引/数据块；`fs.c` 在 fs_init 末尾调用 inode_init；`inode_put` 避免持 `lk_inode_cache` 阻塞，使用 `sleeplock` 串行删除并等待并发槽位释放 | 已按阶段 1 范围实现，等待人工审查；未修改 dentry/locate_or_add_block/inode_read_data/inode_write_data TODO，未添加绕过编译的临时返回，未执行 git add/commit/push | 以 riscv64-linux-gnu-gcc 相同参数编译 `fs.c` 通过；`inode.c` 仅在后续阶段 TODO 空函数触发 `-Werror=return-type`/unused-function 时失败，放宽这两项告警后阶段 1 代码无其他告警通过；未运行 QEMU/完整测试 |
+| 2026-12-22 | 实现 Lab8 阶段 2：逻辑块映射与 inode 数据读写 | `src/kernel/fs/inode.c`、`docs/ai-usage.md` | 在阶段 1 基础上实现 locate_or_add_block、inode_read_data、inode_write_data；覆盖直接/一级/二级索引分配与回滚、分块读写、EOF 截断、用户/内核复制和 size 写回；不运行大文件测试 | 新增只查映射/分层分配/零块初始化/失败释放/index entry 写回；读写循环按 min(剩余长度, 块剩余) 分块，读取只查已有块并截断 EOF，写入检查 offset<=size 与 INODE_MAX_SIZE 溢出，按需清零新块，更新 size 并写回 inode；用户路径分别调用 uvm_copyout/uvm_copyin | 已实现阶段 2，等待人工审查；未修改 dentry/其他阶段、未执行 git add/commit/push；用户要求暂不运行大文件测试 | `riscv64-linux-gnu-gcc` 以 `common.mk` 相同 `-Wall -Werror` 参数编译 `src/kernel/fs/inode.c` 通过；复核 0–9/10–2057/2058+ 映射边界、跨块循环与失败回滚；未运行 QEMU/官方测试/大文件测试 |
 
 ## 4. 单次协作详细记录模板
 
@@ -701,6 +703,43 @@
 - **人工处置**：用户保留自行填写的六处内容，未采纳修改建议；随后用户要求“进行git commit”，提交暂存区中的 `前置Spec.md` 修改、用户此前暂存的 `.gdbinit` 删除以及本台账记录。AI 仅执行暂存与提交操作。
 - **验证**：静态对照上述文档与源码；`git diff --cached -- 前置Spec.md` 确认仅修改 D1–D3 六处填写区域；`git diff --cached --check` 与 `git diff --check` 无输出；本轮未运行构建或测试。
 - **关联**：本记录 `AI-20261222-12`；相关记录 `AI-20261222-11`、`AI-20261222-10`；分支 `lab-8`；起点提交 `3e24ea5`；文件 `前置Spec.md`、`docs/ai-usage.md`，及用户暂存的 `.gdbinit` 删除；提交后以 `git log` 为准。
+
+### AI-20261222-13 · 2026-12-22 · 实现 Lab8 阶段 1：inode 缓存、生命周期与锁管理
+
+- **版本与范围**：`lab-8` 分支，起点提交 `a21c009`；关联 Lab8 前置 Spec D2 与阶段 1（inode 基础与生命周期）。修改 `src/kernel/fs/inode.c`，并在 `src/kernel/fs/fs.c` 的 `fs_init` 末尾加入 `inode_init()` 调用；保留 Lab7 实现与已有接口，不实现 `locate_or_add_block`、`inode_read_data/write_data`、`dentry.c` 等后续阶段 TODO。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求开始 Lab8 第一阶段，先阅读 `CLAUDE.md`、`前置Spec.md`、`README.md` 及 `src/kernel/fs/` 源码，理解已有 buffer/bitmap/睡眠锁接口，简要说明思路后编码；给出六点实现建议：静态 `inode_cache`/`lk_inode_cache`、`inode_rw` 偏移计算、`inode_create` 初始化与写盘、`inode_lock` 延迟加载、`inode_put` 最后引用/`valid_info`/`nlink==0` 删除、递归释放数据块、索引块和 inode bitmap。要求保留接口与 Lab7 实现，不修改其他阶段 TODO，不添加临时返回值绕过编译，暂不运行完整测试。
+- **AI 成果**：
+  - `inode_init`：初始化 `lk_inode_cache`、全部缓存槽的 `inode_num=INVALID_INODE_NUM`、`valid_info=false`、`ref=0`、`disk_info` 清零、睡眠锁与忙标记。
+  - `inode_rw`：校验持有 `slk` 与 inode 编号，按 `sb.inode_firstblock`、`INODE_PER_BLOCK` 和 `sizeof(inode_disk_t)` 计算块号及偏移，通过 `buffer_get`/`buffer_write`/`buffer_put` 读写 `inode_disk_t`。
+  - `inode_get`：优先匹配 `ref>0` 且非忙的已有对象并 `ref++`；否则选择空闲槽设置 `inode_num`、`ref=1`、`valid_info=false`；对同 inode 正在创建/删除的忙槽等待其 `slk` 后重试，无空闲槽 panic。
+  - `inode_create`：`bitmap_alloc_inode` 申请 inode 编号，预留忙槽，持 `slk` 初始化 type/major/minor、`nlink=1`、`size=0`、索引清零，`inode_rw(ip,true)` 写盘并置 `valid_info=true`，解锁并清除忙标记，返回持有引用未加锁对象。
+  - `inode_dup`：在 `lk_inode_cache` 下校验并 `ref++`；`inode_lock`/`inode_unlock`：获取/释放 `slk`，`valid_info==false` 时通过 `inode_rw(ip,false)` 延迟加载并置有效。
+  - `inode_put`：在 `lk_inode_cache` 下递减 `ref`，非最后引用直接返回；最后引用标记槽位忙后释放自旋锁，在 `slk` 下按 `valid_info && nlink==0` 调用 `inode_delete`，随后置 `valid_info=false` 并清除忙标记。
+  - `__free_data_blocks`：遇到 0 返回文件末尾；`level==0` 释放数据块；索引块持 buffer 递归释放子项后再释放索引块（后序自底向上）。`inode_delete` 先 `free_data_blocks`，再释放 inode bitmap 并使缓存信息无效。
+- **人工处置**：已按用户指定范围实现，未修改 `dentry.c`、`locate_or_add_block`、`inode_read_data`、`inode_write_data` 等后续 TODO，未添加临时返回值绕过编译，未执行 `git add`/`git commit`/`git push`；等待人工审查与后续阶段。
+- **验证**：
+  - 静态核查锁顺序：`lk_inode_cache` 内不执行睡眠锁获取、buffer 访问或磁盘 I/O；`inode_put` 最后引用先释放 `lk_inode_cache` 再获取 `slk`；`inode_put`/`inode_create` 与 `inode_print` 均遵循 `slk -> lk_inode_cache` 顺序；通过 `inode_busy` 防止删除/创建中的槽位被复用或重复匹配，通过 `ref` 递减与删除条件避免提前释放/重复删除。
+  - 使用 `riscv64-linux-gnu-gcc` 与 `common.mk` 相同参数编译 `fs.c` 目标文件通过；编译 `inode.c` 仅在尚未实现的后续阶段函数 `locate_or_add_block`、`inode_read_data`、`inode_write_data` 产生 `-Werror=return-type` 与 `locate_or_add_block` 未使用告警，临时放宽这两项告警后阶段 1 代码无其他告警通过（临时目标文件写入 `/tmp`）。
+  - 按用户要求暂未运行 QEMU、官方测试或其他完整测试。
+- **关联**：本记录 `AI-20261222-13`；相关记录 `AI-20261222-12`、`AI-20261222-11`；分支 `lab-8`；起点提交 `a21c009`；文件 `src/kernel/fs/inode.c`、`src/kernel/fs/fs.c`、`docs/ai-usage.md`；本轮尚未创建提交。
+
+### AI-20261222-14 · 2026-12-22 · 实现 Lab8 阶段 2：逻辑块映射与 inode 数据读写
+
+- **版本与范围**：`lab-8` 分支，阶段 1 已完成（工作区/暂存区基于起点 `a21c009`）；关联 Lab8 前置 Spec D1 与阶段 2（文件数据）。仅修改 `src/kernel/fs/inode.c`，实现 `locate_or_add_block`、`inode_read_data`、`inode_write_data` 及内部辅助函数；未实现或修改 `dentry.c` 等阶段 3 TODO。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求开始 Lab8 第二阶段，阅读 `前置Spec.md` D1、`README.md`、`fs/type.h`、`inode.c` 及 buffer/bitmap/uvm_copyin/out 接口，实现文件块映射及数据读写；建议使用现有宏划分直接/一级/二级索引、每索引块 `BLOCK_SIZE / sizeof(uint32)` 项、按相对块号商余定位、仅允许紧邻末尾扩展、分块循环、EOF/最大长度/溢出检查、用户/内核复制方向、失败路径释放及避免重复获取已持有 buffer；遵守锁约定，完成后编译检查，暂不运行大文件测试。
+- **AI 成果**：
+  - 新增 `INODE_INDEX_ENTRIES`、`locate_existing_block`（只读查直接/一级/二级映射，不分配，失败/未映射返回 0）、`inode_alloc_zero_block`、`inode_free_new_block`、`inode_set_index_entry`。
+  - `locate_or_add_block`：逻辑块越界返回 `(uint32)-1`；直接区返回已有或申请清零数据块；一级区按 `rel / 1024` 选择 `index[10..11]`、`rel % 1024` 选择块内槽位；二级区按 `rel / 1024` 选择顶部索引块（`index[12]` 指向）中的子索引块、`rel % 1024` 选择子索引块内槽位；按需申请缺失索引块和数据块并清零，更新索引项后写回索引块；任一步失败释放新分配块，不提前挂入 `inode_index`；所有 buffer 获取后及时释放，避免重复获取同一块。
+  - `inode_read_data`：断言持有 `slk`；`len==0` 或 `offset>=size` 返回 0；按 `min(len, size-offset)` 截断 EOF；循环使用 `min(剩余长度, BLOCK_SIZE-块内偏移)` 分块，只通过 `locate_existing_block` 查已有映射；内核目标用 `memmove`，用户目标用 `uvm_copyout`（当前进程页表）；返回实际读取字节数。
+  - `inode_write_data`：断言持有 `slk`；拒绝 `offset > size`、`len > INODE_MAX_SIZE - offset` 的写入并返回 0；按块分块循环，调用 `locate_or_add_block`，失败时中止并返回已完成字节数；对新扩展块清零后复制，用户源用 `uvm_copyin`、内核源用 `memmove`；更新 `size` 仅在写入超出旧大小时发生（覆盖写不缩短文件），并调用 `inode_rw(ip, true)` 写回 inode 元数据。
+- **人工处置**：已按阶段 2 要求实现并等待人工审查；保留阶段 1 的 inode 缓存/生命周期实现与 Lab7 的 buffer/bitmap 接口；未修改其他阶段 TODO、`fs.c`、测试或构建配置；未执行 `git add`/`git commit`/`git push`。
+- **验证**：
+  - 使用与 `common.mk` 相同的 `riscv64-linux-gnu-gcc` 参数（`-Wall -Werror` 等）编译 `src/kernel/fs/inode.c` 目标文件通过。
+  - 静态复核：直接区 0–9；一级区 10–2057 对应 slot 10/11 与 1024 项；二级区 2058–1,050,633 对应 `index[12]` 顶部索引块及每层 1024 项；`INODE_MAX_SIZE=0xFFFFFFFF` 的最大逻辑块范围在二级索引容量内；跨块切片偏移、EOF 截断和新块判断满足连续无空洞约束。
+  - 按用户要求暂未运行 QEMU、官方测试或大文件测试。
+- **关联**：本记录 `AI-20261222-14`；相关记录 `AI-20261222-13`、`AI-20261222-12`、`AI-20261222-11`；分支 `lab-8`；起点提交 `a21c009`；文件 `src/kernel/fs/inode.c`、`docs/ai-usage.md`；本轮尚未创建提交。
 
 ### 记录 N：<任务名称>
 

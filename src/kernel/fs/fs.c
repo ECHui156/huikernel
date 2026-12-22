@@ -31,4 +31,6 @@ void fs_init()
 
 	assert(sb.magic_num == FS_MAGIC, "fs_init: invalid superblock magic");
 	sb_print();
+
+	inode_init();
 }
