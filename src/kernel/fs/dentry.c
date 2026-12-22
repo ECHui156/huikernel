@@ -22,7 +22,29 @@
 */
 uint32 dentry_search(inode_t *ip, char *name)
 {
+	assert(ip != NULL, "dentry_search: ip is NULL");
+	assert(sleeplock_holding(&ip->slk), "dentry_search: slk not held");
+	assert(ip->disk_info.type == INODE_TYPE_DIR, "dentry_search: not dir");
+	if (name == NULL || name[0] == '\0')
+		return INVALID_INODE_NUM;
+	if (ip->disk_info.index[0] == 0 || ip->disk_info.size == 0)
+		return INVALID_INODE_NUM;
 
+	buffer_t *buf = buffer_get(ip->disk_info.index[0]);
+	assert(buf != NULL, "dentry_search: buffer_get failed");
+
+	dentry_t *entries = (dentry_t *)buf->data;
+	uint32 found = INVALID_INODE_NUM;
+	for (uint32 i = 0; i < DENTRY_PER_BLOCK; i++) {
+		if (entries[i].name[0] != '\0' &&
+		    strncmp(entries[i].name, name, MAXLEN_FILENAME) == 0) {
+			found = entries[i].inode_num;
+			break;
+		}
+	}
+
+	buffer_put(buf);
+	return found;
 }
 
 /*
@@ -33,7 +55,84 @@ uint32 dentry_search(inode_t *ip, char *name)
 */
 uint32 dentry_create(inode_t *ip, uint32 inode_num, char *name)
 {
+	assert(ip != NULL, "dentry_create: ip is NULL");
+	assert(sleeplock_holding(&ip->slk), "dentry_create: slk not held");
+	assert(ip->disk_info.type == INODE_TYPE_DIR, "dentry_create: not dir");
 
+	if (name == NULL)
+		return (uint32)-1;
+
+	int name_len = strlen(name);
+	if (name_len <= 0 || name_len >= MAXLEN_FILENAME)
+		return (uint32)-1;
+	for (int i = 0; i < name_len; i++) {
+		if (name[i] == '/')
+			return (uint32)-1;
+	}
+
+	/* 空目录首次插入: 按需分配并清零目录数据块 */
+	if (ip->disk_info.index[0] == 0) {
+		uint32 block_num = bitmap_alloc_block();
+		if (block_num == (uint32)-1)
+			return (uint32)-1;
+
+		buffer_t *buf = buffer_get(block_num);
+		if (buf == NULL) {
+			assert(bitmap_try_free_block(block_num),
+			       "dentry_create: rollback free failed");
+			return (uint32)-1;
+		}
+
+		memset(buf->data, 0, BLOCK_SIZE);
+		dentry_t *entry = (dentry_t *)buf->data;
+		memmove(entry->name, name, (uint32)name_len + 1);
+		entry->inode_num = inode_num;
+		buffer_write(buf);
+		buffer_put(buf);
+
+		ip->disk_info.index[0] = block_num;
+		ip->disk_info.size = sizeof(dentry_t);
+		inode_rw(ip, true);
+		return 0;
+	}
+
+	buffer_t *buf = buffer_get(ip->disk_info.index[0]);
+	assert(buf != NULL, "dentry_create: buffer_get failed");
+
+	dentry_t *entries = (dentry_t *)buf->data;
+	uint32 free_idx = DENTRY_PER_BLOCK;
+
+	/* 优先复用最靠前的空槽, 同时检查完整名称是否重复 */
+	for (uint32 i = 0; i < DENTRY_PER_BLOCK; i++) {
+		if (entries[i].name[0] == '\0') {
+			if (free_idx == DENTRY_PER_BLOCK)
+				free_idx = i;
+			continue;
+		}
+		if (strncmp(entries[i].name, name, MAXLEN_FILENAME) == 0) {
+			buffer_put(buf);
+			return (uint32)-1;
+		}
+	}
+
+	if (free_idx == DENTRY_PER_BLOCK) {
+		buffer_put(buf);
+		return (uint32)-1;
+	}
+
+	uint32 offset = free_idx * (uint32)sizeof(dentry_t);
+	memset(&entries[free_idx], 0, sizeof(dentry_t));
+	memmove(entries[free_idx].name, name, (uint32)name_len + 1);
+	entries[free_idx].inode_num = inode_num;
+	buffer_write(buf);
+	buffer_put(buf);
+
+	uint32 new_size = offset + (uint32)sizeof(dentry_t);
+	if (new_size > ip->disk_info.size) {
+		ip->disk_info.size = new_size;
+		inode_rw(ip, true);
+	}
+	return offset;
 }
 
 /*
@@ -43,7 +142,54 @@ uint32 dentry_create(inode_t *ip, uint32 inode_num, char *name)
 */
 uint32 dentry_delete(inode_t *ip, char *name)
 {
+	assert(ip != NULL, "dentry_delete: ip is NULL");
+	assert(sleeplock_holding(&ip->slk), "dentry_delete: slk not held");
+	assert(ip->disk_info.type == INODE_TYPE_DIR, "dentry_delete: not dir");
+	if (name == NULL || name[0] == '\0')
+		return INVALID_INODE_NUM;
+	if (ip->disk_info.index[0] == 0 || ip->disk_info.size == 0)
+		return INVALID_INODE_NUM;
 
+	buffer_t *buf = buffer_get(ip->disk_info.index[0]);
+	assert(buf != NULL, "dentry_delete: buffer_get failed");
+
+	dentry_t *entries = (dentry_t *)buf->data;
+	uint32 found_idx = DENTRY_PER_BLOCK;
+	uint32 result = INVALID_INODE_NUM;
+
+	for (uint32 i = 0; i < DENTRY_PER_BLOCK; i++) {
+		if (entries[i].name[0] != '\0' &&
+		    strncmp(entries[i].name, name, MAXLEN_FILENAME) == 0) {
+			found_idx = i;
+			result = entries[i].inode_num;
+			break;
+		}
+	}
+
+	if (found_idx == DENTRY_PER_BLOCK) {
+		buffer_put(buf);
+		return result;
+	}
+
+	memset(&entries[found_idx], 0, sizeof(dentry_t));
+
+	/* 保留中间空槽, 仅收缩末尾连续空槽对应的size */
+	uint32 new_size = 0;
+	for (uint32 i = DENTRY_PER_BLOCK; i > 0; i--) {
+		if (entries[i - 1].name[0] != '\0') {
+			new_size = i * (uint32)sizeof(dentry_t);
+			break;
+		}
+	}
+
+	buffer_write(buf);
+	buffer_put(buf);
+
+	if (new_size != ip->disk_info.size) {
+		ip->disk_info.size = new_size;
+		inode_rw(ip, true);
+	}
+	return result;
 }
 
 /* 输出目录中所有有效目录项的信息 (for debug) */
@@ -123,7 +269,56 @@ static char* get_element(char *path, char *name)
 */
 static inode_t* __path_to_inode(char *path, char *name, bool find_parent_inode)
 {
+	if (path == NULL || name == NULL || path[0] != '/')
+		return NULL;
 
+	inode_t *cur = inode_get(ROOT_INODE);
+
+	while (1) {
+		char *rest = get_element(path, name);
+		if (rest == NULL) {
+			/* 根路径: 普通查找返回根, 父目录查找失败 */
+			if (find_parent_inode) {
+				inode_put(cur);
+				return NULL;
+			}
+			return cur;
+		}
+
+		/* 父目录查找: 当前节点即父目录, 末级名称已写入name */
+		if (find_parent_inode && *rest == '\0') {
+			inode_lock(cur);
+			bool is_dir = (cur->disk_info.type == INODE_TYPE_DIR);
+			inode_unlock(cur);
+			if (!is_dir) {
+				inode_put(cur);
+				return NULL;
+			}
+			return cur;
+		}
+
+		/* 普通逐层查找: 仅持有当前节点的睡眠锁 */
+		inode_lock(cur);
+		if (cur->disk_info.type != INODE_TYPE_DIR) {
+			inode_unlock(cur);
+			inode_put(cur);
+			return NULL;
+		}
+
+		uint32 next_inode_num = dentry_search(cur, name);
+		if (next_inode_num == INVALID_INODE_NUM) {
+			inode_unlock(cur);
+			inode_put(cur);
+			return NULL;
+		}
+
+		inode_t *next = inode_get(next_inode_num);
+		inode_unlock(cur);
+		inode_put(cur);
+
+		cur = next;
+		path = rest;
+	}
 }
 
 /*
