@@ -58,6 +58,7 @@
 | 2026-12-22 | 实现 Lab8 阶段 2：逻辑块映射与 inode 数据读写 | `src/kernel/fs/inode.c`、`docs/ai-usage.md` | 在阶段 1 基础上实现 locate_or_add_block、inode_read_data、inode_write_data；覆盖直接/一级/二级索引分配与回滚、分块读写、EOF 截断、用户/内核复制和 size 写回；不运行大文件测试 | 新增只查映射/分层分配/零块初始化/失败释放/index entry 写回；读写循环按 min(剩余长度, 块剩余) 分块，读取只查已有块并截断 EOF，写入检查 offset<=size 与 INODE_MAX_SIZE 溢出，按需清零新块，更新 size 并写回 inode；用户路径分别调用 uvm_copyout/uvm_copyin | 已实现阶段 2，等待人工审查；未修改 dentry/其他阶段、未执行 git add/commit/push；用户要求暂不运行大文件测试 | `riscv64-linux-gnu-gcc` 以 `common.mk` 相同 `-Wall -Werror` 参数编译 `src/kernel/fs/inode.c` 通过；复核 0–9/10–2057/2058+ 映射边界、跨块循环与失败回滚；未运行 QEMU/官方测试/大文件测试 |
 | 2026-12-22 | 实现 Lab8 阶段 3：目录项查找、创建与删除 | `src/kernel/fs/dentry.c`、`docs/ai-usage.md` | 在阶段 2 基础上实现单 block 目录的 dentry_search/create/delete，暂不实现路径解析；覆盖空槽判断、完整名称匹配、重名/空间/名称检查、size 维护及 buffer 写回 | 实现 `dentry_search` 按 `name[0] != 0` 识别有效槽并用 `strncmp(..., MAXLEN_FILENAME)` 完整匹配，返回 inode_num 或 INVALID_INODE_NUM；`dentry_create` 检查名称合法性并分配/清零空目录块或复用首个空槽，写回目录块，仅在偏移超过旧 size 时更新 size 并 `inode_rw(ip, true)`；`dentry_delete` 清空完整槽位、收缩末尾连续空槽并返回原 inode_num；所有 buffer 路径均释放 | 已实现阶段 3 目录项操作，等待人工审查；未实现 `__path_to_inode`/路径接口、未修改 inode/其他阶段、未执行 git add/commit/push；用户要求暂不运行官方测试 | `riscv64-linux-gnu-gcc` 以 `common.mk` 相同参数编译 `src/kernel/fs/dentry.c`，仅后续路径 TODO 的 `__path_to_inode` 无返回与 `get_element` 未使用告警，临时放宽该两项告警后编译通过；`git -c core.whitespace=cr-at-eol diff --check` 通过；未运行 QEMU/官方测试 |
 | 2026-12-22 | 实现 Lab8 阶段 4：绝对路径与父目录解析 | `src/kernel/fs/dentry.c`、`docs/ai-usage.md` | 在阶段 3 基础上实现 `__path_to_inode`，复用 `get_element`、`path_to_inode`、`path_to_parent_inode`；覆盖根路径、连续斜杠、缺失目录、中间节点非目录及父目录末级分量 | 绝对路径入口校验后从 `inode_get(ROOT_INODE)` 开始，逐层 `inode_lock` 校验目录并调用 `dentry_search`，先 `inode_get` 下一引用再 unlock/put 当前节点；父目录模式在最后分量处校验当前目录并直接返回、不要求末级存在；根路径普通查找返回根 inode、父目录查找释放引用返回 NULL；所有失败路径解锁并释放当前引用 | 已实现阶段 4 路径解析，等待人工审查；未修改已有 dentry/inode 正确接口、未引入相对路径功能、未执行 git add/commit/push；用户要求暂不运行官方测试 | `riscv64-linux-gnu-gcc` 以 `common.mk` 相同 `-Wall -Werror` 参数编译完整 `src/kernel/fs/dentry.c` 通过；静态复核各成功/失败分支锁与引用平衡；`git -c core.whitespace=cr-at-eol diff --check` 通过；未运行 QEMU/官方测试 |
+| 2026-12-22 | 完善 Lab8 初始化并运行四组官方测试 | `src/kernel/fs/fs.c`（检查）、`docs/lab-8-test-logs/`、`docs/ai-usage.md` | 检查前四阶段 TODO 与 fs_init 初始化顺序，按 README 原文四组测试在临时副本使用 fresh 磁盘镜像逐组构建运行，对照 picture/test-1..4.png 并保存串口日志 | 确认现有 `fs_init` 已保留 buffer_init/超级块检查并在测试前调用 `inode_init()`；提取 README 四组测试原样插入临时 `fs.c`，保留 mkfs off_t 修复，使用 `make build`/`make run` 与项目 QEMU 配置依次运行；四组输出均与参考图一致，无需修复源码；保存四份完整纯串口日志 | 已按 README 原文运行四组官方测试并等待大文件测试完整结束；未修改正式源码、官方测试、断言、`-Werror` 或默认入口；正式代码 `make build` 成功并清理生成物；未执行 git add/commit/push | 四组临时镜像均为 `5373079552` 字节 fresh 镜像；测试 1/2/3/4 均输出完整 `test begin/end`，无 panic/断言失败，关键 bitmap/index/size/目录项/路径数据与 picture 参考一致；正式构建输出 `===== make success! =====`；日志见 `docs/lab-8-test-logs/test-1.log`～`test-4.log` |
 
 ## 4. 单次协作详细记录模板
 
@@ -777,6 +778,28 @@
   - 静态复核成功/失败分支：根路径普通/父目录、普通多层查找、父目录多层查找、连续斜杠、缺失中间/末级路径、中间或父节点非目录、inode_num=0 的 `"."`/`".."` 查找与释放顺序；路径遍历不嵌套持有多层 inode 睡眠锁。
   - `git -c core.whitespace=cr-at-eol diff --check` 通过；按用户要求未运行 QEMU 或官方测试。
 - **关联**：本记录 `AI-20261222-16`；相关记录 `AI-20261222-15`、`AI-20261222-14`；分支 `lab-8`；起点提交 `8eb8a27`；文件 `src/kernel/fs/dentry.c`、`docs/ai-usage.md`；本轮尚未创建提交。
+
+### AI-20261222-17 · 2026-12-22 · 完善 Lab8 初始化并运行四组官方测试
+
+- **版本与范围**：`lab-8` 分支，起点提交 `2d1735c`；检查前四阶段 TODO 完整性、`fs_init` 初始化位置及正式入口，并在独立临时副本中运行 README Lab8 四组官方测试；不修改正式源码、测试原文、断言、编译选项或默认 `initcode.c`。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求保留 `fs_init` 已有 `buffer_init`、超级块读取及检查并在测试前调用 `inode_init`，严格使用 README 四组官方测试，在临时工作副本中逐组使用重新生成的 Lab8 磁盘镜像运行，遵循原有 Makefile/QEMU 配置，等待大文件测试完成，对照 `picture/test-1.png`～`test-4.png`，保存真实完整串口日志，失败时最小修复且不硬编码/弱化断言/关闭 `-Werror`/改测试，结束后确认正式代码可构建，不编写报告、不自动提交或推送。
+- **人工判断与依据**：
+  - `src/kernel/fs/fs.c` 已保留 `buffer_init()`、超级块读取、魔数断言及 `sb_print()`，并在测试前调用 `inode_init()`；无需改动。
+  - 前四阶段 TODO（`inode.c`、`dentry.c`）已在此前提交实现；正式 `src/user/initcode.c` 保持原有 `while(1);` 入口。
+  - 四组测试代码由 `README.md` 代码块原样提取，通过 `git archive HEAD` 建立四个独立临时副本并在 `fs_init` 的 `inode_init();` 后插入对应测试，未改测试逻辑、规模、断言与结果文本。
+- **AI 成果**：
+  - 准备并构建四个临时副本，均执行项目 `make -s build`，每组生成 fresh `target/mkfs/disk.img`，逻辑大小均为 `5,373,079,552` 字节，且保留 `mkfs.c` 的 `off_t offset` 修复。
+  - 使用 `make -s run` 与项目原有 `QEMUOPTS` 运行测试；编写临时运行器按 `test end`/`panic!` 终止等待并捕获完整串口输出；大文件测试持续运行至完整结束，未因短期无输出提前终止。
+  - 将四份仅去除运行器/QEMU 终止提示的纯串口日志保存为 `docs/lab-8-test-logs/test-1.log`、`test-2.log`、`test-3.log`、`test-4.log`。
+- **人工处置**：四组官方测试全部通过且与 `picture/test-1.png`～`test-4.png` 对应输出一致，未发现需要修复的代码问题；未修改正式源码、测试、断言、`-Werror`、Makefile 或默认入口；测试后对正式工作区执行 `make -s build` 成功并执行 `make -s clean` 清理生成物；未执行 `git add`/`git commit`/`git push`。
+- **验证**：
+  - 测试 1：输出 `inode root`（`ref=1,inode_num=0,size=256,index[0]=1067`）、`inode dir`（`inode_num=3`）、`inode data`（`ref=2,inode_num=4`），inode bitmap 依次为 `0 1 2` → `0 1 2 3 4` → `0 1 2 4` → `0 1 2`，与参考图一致。
+  - 测试 2：`small_data` size `16000`、索引 `1074..1077`、读回 `1 2 3 4 5 6 7 8 9 0`；`big_data` size `174940000`、索引 `[1074..1083] [1084 2109] [3134]`、读回 `GHABCDEF`，与参考图一致。
+  - 测试 3：预置 4 个目录项搜索/读取（`ABCDEFGHI`、`abcdefghi`）、`new dentry offset = 256`、`inode_num = 3`，删除后恢复原 4 项，与参考图一致。
+  - 测试 4：`get a name = file.txt`，`file.txt`（inode5、size22、index[0]=1076）、`aaabb`（inode4、size64、index[0]=1075），读回 `This is file context!`，与参考图一致。
+  - 四组日志均完整包含 `test begin` 至 `test end`，无 `panic!`、断言失败或异常输出；正式工作区 `make -s build` 返回 `===== make success! =====`，随后清理了 `target/` 与 `src/user/initcode.h` 等生成物。
+- **关联**：本记录 `AI-20261222-17`；相关记录 `AI-20261222-16`、`AI-20261222-15`、`AI-20261222-14`、`AI-20261222-13`；分支 `lab-8`；起点提交 `2d1735c`；新增日志目录 `docs/lab-8-test-logs/`，修改 `docs/ai-usage.md`；本轮尚未创建提交。
 
 ### 记录 N：<任务名称>
 
