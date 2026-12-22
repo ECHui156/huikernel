@@ -72,24 +72,24 @@
 
 ```mermaid
 flowchart TD
-    P[路径字符串] --> PE[__path_to_inode 逐层解析]
-    PE --> DS[dentry_search]
-    DS --> DI[目录数据块 Buffer]
-    PE --> IG[inode_get 引用获取]
-    IG --> IC[inode_cache 内存缓存]
-    IC --> IRW[inode_rw 磁盘 inode 读写]
-    IRW --> IB[inode region 数据块 Buffer]
-    IC --> LI[locate_existing_block / locate_or_add_block]
-    LI --> IDX[直接 / 一级 / 二级索引块]
-    IDX --> DB[数据块 Buffer]
-    DB --> BC[buf.c Buffer Cache]
+    P["路径字符串"] --> PE["__path_to_inode 逐层解析"]
+    PE --> DS["dentry_search"]
+    DS --> DI["目录数据块 Buffer"]
+    PE --> IG["inode_get 引用获取"]
+    IG --> IC["inode_cache 内存缓存"]
+    IC --> IRW["inode_rw 磁盘 inode 读写"]
+    IRW --> IB["inode region 数据块 Buffer"]
+    IC --> LI["locate_existing_block / locate_or_add_block"]
+    LI --> IDX["直接 / 一级 / 二级索引块"]
+    IDX --> DB["数据块 Buffer"]
+    DB --> BC["buf.c Buffer Cache"]
     IRW --> BC
-    BC --> V[virtio.c 块设备驱动]
-    V --> DISK[(disk.img)]
-    LI --> BM[bitmap.c 数据块与索引块申请/释放]
+    BC --> V["virtio.c 块设备驱动"]
+    V --> DISK["disk.img"]
+    LI --> BM["bitmap.c 数据块与索引块申请/释放"]
     BM --> BC
-    IC --> LC[lk_inode_cache 自旋锁]
-    IC --> SLK[每个 inode 的 slk 睡眠锁]
+    IC --> LC["lk_inode_cache 自旋锁"]
+    IC --> SLK["每个 inode 的 slk 睡眠锁"]
 ```
 
 ### 4.2 两个核心对象的区别
@@ -110,7 +110,7 @@ uint32 byte_offset = (ip->inode_num % INODE_PER_BLOCK) * sizeof(inode_disk_t);
 
 ### 4.3 内存缓存与磁盘状态的关系
 
-- `inode_get()` 返回持有引用的内存 inode，但不返回已加锁状态；缓存未命中时新占用槽位并令 `valid_info = false`，直到第一次 `inode_lock()` 才从磁盘读取 `inode_disk_t`。
+- `inode_get()` 返回持有引用的内存 inode，但不返回已加锁状态；缓存未命中时新占用槽位并令 `valid_info = false`，直到第一次 `inode_lock()` 才通过 `inode_rw(ip, false)` 经底层 buffer 接口读取 `inode_disk_t`。
 - `inode_create()` 先在 inode bitmap 申请编号，再初始化内存槽位和磁盘 inode region；返回时持有引用但未加锁。
 - 对 `size`、索引槽位或 `nlink` 的修改由持有 `slk` 的调用者在适当时机通过 `inode_rw(ip, true)` 写回；读取和查找操作只通过 `locate_existing_block()` 查已有映射，不能意外分配新块。
 - `dentry_create()`、`dentry_delete()` 仅修改目录数据块和目录 inode 的 `size/index[0]`，不修改目标 inode 的 `nlink`；Lab9 的文件链接语义不提前引入。
@@ -163,9 +163,9 @@ uint32 byte_offset = (ip->inode_num % INODE_PER_BLOCK) * sizeof(inode_disk_t);
 `valid_info` 是内存缓存中的延迟加载标记：
 
 - `inode_get()` 缓存命中只增加 `ref`，不立即读盘；缓存 miss 时新建槽位并置 `valid_info = false`；
-- 第一次 `inode_lock(ip)` 获取 `slk` 后发现 `!valid_info`，调用 `inode_rw(ip, false)` 从磁盘读取，并置 `valid_info = true`；
+- 第一次 `inode_lock(ip)` 获取 `slk` 后发现 `!valid_info`，调用 `inode_rw(ip, false)` 经底层 buffer 接口读取 inode region，并置 `valid_info = true`；
 - `inode_create()` 已在持有 `slk` 时填充并写回新 inode，因此在写盘后置 `valid_info = true`；
-- 最后一个引用由 `inode_put()` 释放后，会将 `valid_info` 置为 `false`。这表示内存槽位不再保留可被其他引用直接使用的缓存副本；后续 `inode_get()` 必须重新从磁盘加载。由此，缓存的“有效”状态不会在槽位复用后残留。
+- 最后一个引用由 `inode_put()` 释放后，会将 `valid_info` 置为 `false`。这表示内存槽位不再保留可被其他引用直接使用的缓存副本；后续 `inode_get()` 需要重新通过 `inode_lock()`/`inode_rw(ip, false)` 加载元数据（底层 buffer 仍可能命中缓存）。由此，缓存的“有效”状态不会在槽位复用后残留。
 
 ### 6.3 引用计数与 nlink 的区别
 
@@ -198,15 +198,15 @@ uint32 byte_offset = (ip->inode_num % INODE_PER_BLOCK) * sizeof(inode_disk_t);
 
 ```mermaid
 flowchart TD
-    F[空闲缓存槽 ref=0] -->|inode_get miss: ref=1 valid=0| U[持引用未加锁]
-    U -->|inode_lock: 首次 inode_rw false| L[持 slk 且 valid=1]
-    L -->|inode_rw true 写回| L
-    L -->|inode_unlock| U
-    U -->|inode_dup ref++| U
-    U -->|inode_put ref 仍大于0| U
-    U -->|inode_put 最后引用: busy=1| D[获取 slk 检查 nlink]
-    D -->|valid && nlink==0: inode_delete| R[释放 data/index block 与 inode 位]
-    D -->|nlink!=0| I[valid=0 busy=0 释放 slk]
+    F["空闲缓存槽 ref=0"] -->|"inode_get miss: ref=1 valid=0"| U["持引用未加锁"]
+    U -->|"inode_lock: 首次 inode_rw false"| L["持 slk 且 valid=1"]
+    L -->|"inode_rw true 写回"| L
+    L -->|"inode_unlock"| U
+    U -->|"inode_dup ref++"| U
+    U -->|"inode_put ref 仍大于0"| U
+    U -->|"inode_put 最后引用: busy=1"| D["获取 slk 检查 nlink"]
+    D -->|"valid 且 nlink==0: inode_delete"| R["释放 data/index block 与 inode 位"]
+    D -->|"nlink != 0"| I["valid=0 busy=0 释放 slk"]
     R --> I
     I --> F
 ```
@@ -247,20 +247,24 @@ flowchart TD
 
 对于逻辑块号 `lbn`：
 
+下面的定位片段是**原理性伪代码**，用于说明商余计算；其中 `buf_of()` 不是源码函数，仅代表通过 `buffer_get(block_num)` 获取的 buffer 指针。实际 `inode.c` 的实现会检查 `buffer_get()` 的返回值，访问 `buf->data` 后调用 `buffer_put(buf)` 归还 buffer（具体见 `locate_existing_block()` 和 `locate_or_add_block()`）。
+
 - **直接区**（`lbn < INODE_INDEX_1`）：直接返回 `inode_index[lbn]`；
 - **一级间接区**（`lbn < INODE_BLOCK_INDEX_2`）：
 
   ```c
+  /* 原理性伪代码：buf_of(x) 表示 buffer_get(x) 返回的 buffer */
   rel   = lbn - INODE_INDEX_1;             /* 0..2047 */
   slot  = INODE_INDEX_1 + rel / 1024;      /* index[10] 或 index[11] */
   inner = rel % 1024;                      /* 索引块内 0..1023 */
   idx_block = inode_index[slot];
-  data_block = ((uint32 *)buf_of(idx_block)->data)[inner];
+  data_block = ((uint32 *)buf_of(idx_block)->data)[inner]; /* 实际需 buffer_put */
   ```
 
 - **二级间接区**（`lbn < INODE_BLOCK_INDEX_3`）：
 
   ```c
+  /* 原理性伪代码：每层 buffer 使用后均需 buffer_put */
   rel   = lbn - INODE_BLOCK_INDEX_2;       /* 0..1048575 */
   outer = rel / 1024;                      /* 顶部索引块内的子索引块槽位 */
   inner = rel % 1024;                      /* 子索引块内的数据槽位 */
@@ -283,19 +287,83 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A[locate_or_add_block logical_block_num] --> B{logical_block_num >= INODE_BLOCK_INDEX_3?}
-    B -- 是 --> X[返回 (uint32)-1]
-    B -- 否 --> C{< INODE_INDEX_1?}
-    C -- 是 --> D[直接项: 已有返回, 否则申请清零数据块]
-    C -- 否 --> E{< INODE_BLOCK_INDEX_2?}
-    E -- 是 --> F[一级: 商定位 index[10..11], 余数定位块内项; 缺索引块则申请]
-    E -- 否 --> G[二级: 商 outer 定位顶部项, 余数 inner 定位子索引项; 缺层则申请]
-    D --> H[写回索引修改并返回 data block]
-    F --> H
-    G --> H
-    H --> I{申请或buffer步骤失败?}
-    I -- 是 --> J[释放未挂接新块, 返回 (uint32)-1]
-    I -- 否 --> K[返回物理数据块号]
+    START["locate_or_add_block(inode_index, logical_block_num)"]
+    RANGE{"logical_block_num >= INODE_BLOCK_INDEX_3?"}
+    START --> RANGE
+    RANGE -->|"是"| FAIL["返回 (uint32)-1"]
+    RANGE -->|"否"| REGION{"按逻辑块号选择索引区域"}
+
+    REGION -->|"直接区 0..9"| DEXIST{"inode_index[lbn] 已存在?"}
+    DEXIST -->|"是"| RETURN["返回已有数据块号"]
+    DEXIST -->|"否"| DALLOC["申请并清零新数据块"]
+    DALLOC -->|"失败"| FAIL
+    DALLOC -->|"成功"| DSET["inode_index[lbn] = 新数据块号"]
+    DSET --> RETURN
+
+    REGION -->|"一级间接区 10..2057"| L1CALC["rel = lbn - 10; slot = 10 + rel / 1024; inner = rel % 1024"]
+    L1CALC --> L1IDX{"inode_index[slot] 已存在?"}
+    L1IDX -->|"否"| L1NEWI["申请并清零一级索引块（write_back=true）"]
+    L1NEWI -->|"失败"| FAIL
+    L1NEWI -->|"成功"| L1NEWD["申请并清零数据块（write_back=false）"]
+    L1NEWD -->|"失败"| L1ROLLI["释放新索引块"]
+    L1ROLLI --> FAIL
+    L1NEWD -->|"成功"| L1SETNEW["inode_set_index_entry 写回新索引块的第 inner 项"]
+    L1SETNEW -->|"失败"| L1ROLLID["释放新数据块和新索引块"]
+    L1ROLLID --> FAIL
+    L1SETNEW -->|"成功"| L1LINK["inode_index[slot] = 新索引块号"]
+    L1LINK --> RETURN
+
+    L1IDX -->|"是"| L1GET["buffer_get 读取索引块第 inner 项"]
+    L1GET -->|"读取失败"| FAIL
+    L1GET -->|"非零"| RETURN
+    L1GET -->|"零"| L1ADDD["申请并清零数据块（write_back=false）"]
+    L1ADDD -->|"失败"| FAIL
+    L1ADDD -->|"成功"| L1SET["inode_set_index_entry 写回索引块第 inner 项"]
+    L1SET -->|"失败"| L1ROLLD["释放新数据块"]
+    L1ROLLD --> FAIL
+    L1SET -->|"成功"| RETURN
+
+    REGION -->|"二级间接区 2058 起"| L2CALC["rel = lbn - 2058; outer = rel / 1024; inner = rel % 1024"]
+    L2CALC --> L2TOP{"inode_index[12] 顶部索引块已存在?"}
+    L2TOP -->|"否"| L2NEWT["申请并清零顶部索引块（write_back=true）"]
+    L2NEWT -->|"失败"| FAIL
+    L2NEWT -->|"成功"| L2NEWC["申请并清零子索引块（write_back=true）"]
+    L2NEWC -->|"失败"| L2ROLLT["释放新顶部索引块"]
+    L2ROLLT --> FAIL
+    L2NEWC -->|"成功"| L2NEWD["申请并清零数据块（write_back=false）"]
+    L2NEWD -->|"失败"| L2ROLLTC["释放新顶部索引块和新子索引块"]
+    L2ROLLTC --> FAIL
+    L2NEWD -->|"成功"| L2SETC["写回子索引块第 inner 项"]
+    L2SETC -->|"失败"| L2ROLLTCD["释放新数据块、新子索引块和新顶部索引块"]
+    L2ROLLTCD --> FAIL
+    L2SETC -->|"成功"| L2SETT["写回顶部索引块第 outer 项"]
+    L2SETT -->|"失败"| L2ROLLTCD
+    L2SETT -->|"成功"| L2LINK["inode_index[12] = 新顶部索引块号"]
+    L2LINK --> RETURN
+
+    L2TOP -->|"是"| L2READT["buffer_get 读取顶部索引块第 outer 项"]
+    L2READT -->|"读取失败"| FAIL
+    L2READT -->|"子索引块存在"| L2READC["buffer_get 读取子索引块第 inner 项"]
+    L2READC -->|"读取失败"| FAIL
+    L2READC -->|"非零"| RETURN
+    L2READC -->|"零"| L2ADDD["申请并清零数据块（write_back=false）"]
+    L2ADDD -->|"失败"| FAIL
+    L2ADDD -->|"成功"| L2SET["写回子索引块第 inner 项"]
+    L2SET -->|"失败"| L2ROLLD["释放新数据块"]
+    L2ROLLD --> FAIL
+    L2SET -->|"成功"| RETURN
+
+    L2READT -->|"子索引块不存在"| L2NEWC2["申请并清零子索引块（write_back=true）"]
+    L2NEWC2 -->|"失败"| FAIL
+    L2NEWC2 -->|"成功"| L2NEWD2["申请并清零数据块（write_back=false）"]
+    L2NEWD2 -->|"失败"| L2ROLLC["释放新子索引块"]
+    L2ROLLC --> FAIL
+    L2NEWD2 -->|"成功"| L2SETC2["写回子索引块第 inner 项"]
+    L2SETC2 -->|"失败"| L2ROLLCD["释放新数据块和新子索引块"]
+    L2ROLLCD --> FAIL
+    L2SETC2 -->|"成功"| L2SETT2["写回顶部索引块第 outer 项"]
+    L2SETT2 -->|"失败"| L2ROLLCD
+    L2SETT2 -->|"成功"| RETURN
 ```
 
 ### 7.4 递归释放索引块与数据块
@@ -414,26 +482,26 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A[__path_to_inode] --> B{path/name 有效且以 / 开头?}
-    B -- 否 --> N[返回 NULL]
-    B -- 是 --> C[inode_get ROOT_INODE]
-    C --> D[每轮跳过 / 并检查原始分量长度 < 60]
-    D -->|长度>=60| P[inode_put cur, 返回 NULL]
-    D --> E[get_element 得到 name 和 rest]
-    E --> F{rest == NULL?}
-    F -- 是 --> G{find_parent_inode?}
-    G -- 是 --> Q[inode_put cur, 返回 NULL]
-    G -- 否 --> R[返回根/当前 inode]
-    F -- 否 --> H{find_parent 且 *rest == 0?}
-    H -- 是 --> I[inode_lock cur 检查目录类型]
-    I -->|不是目录| P
-    I -->|是目录| S[unlock 并返回 cur, name 为末级名]
-    H -- 否 --> J[inode_lock cur, 检查目录类型]
-    J -->|不是目录| P
-    J --> K[dentry_search 得到 next_inode_num]
-    K -->|INVALID 或 >= total_inodes| U[unlock/put cur, 返回 NULL]
-    K --> L[inode_get next]
-    L --> M[unlock/put cur; cur=next; path=rest]
+    A["__path_to_inode"] --> B{"path/name 有效且以 / 开头?"}
+    B -->|"否"| N["返回 NULL"]
+    B -->|"是"| C["inode_get ROOT_INODE"]
+    C --> D["每轮跳过 / 并检查原始分量长度 < 60"]
+    D -->|"长度>=60"| P["inode_put cur, 返回 NULL"]
+    D --> E["get_element 得到 name 和 rest"]
+    E --> F{"rest == NULL?"}
+    F -->|"是"| G{"find_parent_inode?"}
+    G -->|"是"| Q["inode_put cur, 返回 NULL"]
+    G -->|"否"| R["返回根/当前 inode"]
+    F -->|"否"| H{"find_parent 且 *rest == 0?"}
+    H -->|"是"| I["inode_lock cur 检查目录类型"]
+    I -->|"不是目录"| P
+    I -->|"是目录"| S["unlock 并返回 cur, name 为末级名"]
+    H -->|"否"| J["inode_lock cur, 检查目录类型"]
+    J -->|"不是目录"| P
+    J --> K["dentry_search 得到 next_inode_num"]
+    K -->|"INVALID 或 >= total_inodes"| U["unlock/put cur, 返回 NULL"]
+    K --> L["inode_get next"]
+    L --> M["unlock/put cur; cur=next; path=rest"]
     M --> D
 ```
 
@@ -498,7 +566,7 @@ Lab7 已将 `fs_init()` 放在 `proc_return()` 中：CPU0 创建首进程后，`
 
 ## 12. 四组官方测试及结果分析
 
-四组测试均以最新代码 `4097cec` 在独立临时副本中执行：从 `README.md` 原样提取测试代码，插入临时 `src/kernel/fs/fs.c` 的 `inode_init();` 之后，保留测试规模、断言和预期结果不变；每组执行 `make -s build` 生成 fresh `target/mkfs/disk.img`（`5,373,079,552` 字节）后用项目原有 `QEMUOPTS` 运行。`docs/lab-8-test-logs/test-1.log`～`test-4.log` 为已保存的纯串口日志，本次 `4097cec` 复跑日志与既有记录逐字节一致。测试 2 大文件过程等待至完整 `test end`，未以短时无输出提前终止。截图由真实串口日志按 Lab7 相同方式渲染为终端面板样式，保存在 `docs/lab-8需提交文件/tests/`。
+四组测试均以功能修复提交 `4097cec` 在独立临时副本中执行：从 `README.md` 原样提取测试代码，插入临时 `src/kernel/fs/fs.c` 的 `inode_init();` 之后，保留测试规模、断言和预期结果不变；每组执行 `make -s build` 生成 fresh `target/mkfs/disk.img`（`5,373,079,552` 字节）后用项目原有 `QEMUOPTS` 运行。`docs/lab-8-test-logs/test-1.log`～`test-4.log` 为已保存的纯串口日志，本次 `4097cec` 复跑日志与既有记录逐字节一致。测试 2 大文件过程等待至完整 `test end`，未以短时无输出提前终止。截图由真实串口日志按 Lab7 相同方式渲染为终端面板样式，保存在 `docs/lab-8需提交文件/tests/`。
 
 ### 12.1 官方测试 1：inode 创建、引用计数、删除与 bitmap
 
@@ -513,7 +581,7 @@ Lab7 已将 `fs_init()` 放在 `proc_return()` 中：CPU0 创建首进程后，`
 - inode bitmap 依次为 `0 1 2` → `0 1 2 3 4` → `0 1 2 4` → `0 1 2`；
 - 最终 `============= test end =============`，无 panic。
 
-**结果分析**：根 inode 编号 0 的 `.`/`..` 目录项不会被误判为空槽；两个新 inode 创建后 inode bitmap 出现 3、4；第一次 `put(ip_2)` 只把 `ref` 从 2 降到 1，所以 bitmap 仍为 `0 1 2 4`；第二次 `put` 将 `ref` 降到 0 且 `nlink == 0`，才删除 inode 4 并释放 inode bitmap 位。结果与 `picture/test-1.png` 一致。
+**结果分析**：两个新 inode 创建后 inode bitmap 出现 3、4；第一次 `put(ip_2)` 只把 `ref` 从 2 降到 1，所以 bitmap 仍为 `0 1 2 4`；第二次 `put` 将 `ref` 降到 0 且 `nlink == 0`，才删除 inode 4 并释放 inode bitmap 位。结果与 `picture/test-1.png` 一致。（关于根 inode 编号 0 的 `.`/`..` 目录项不会被误判为空槽的判断属于源码静态逻辑，并由官方测试 3 中查找 `.` 返回 0 验证；官方测试 1 不涉及目录项查找。）
 
 ![官方测试 1](lab-8需提交文件/tests/official-test-1.png)
 
@@ -529,7 +597,7 @@ Lab7 已将 `fs_init()` 放在 `proc_return()` 中：CPU0 创建首进程后，`
 - 大文件创建后再次复用 inode 3，写入完成后 `size = 174940000`，索引槽位 `[ 1074 1075 1076 1077 1078 1079 1080 1081 1082 1083 ] [ 1084 2109 ] [ 3134 ]`；
 - 末尾读取 `read data: GHABCDEF`，最终 `test end`，无 panic。
 
-**结果分析**：小文件 16000 字节需要 4 个数据块（`ceil(16000/4096)=4`），实际索引为 1074～1077，跨块读取按块内偏移切分正确。大文件 174,940,000 字节需要 42,710 个数据块，跨越全部三个索引层级：前 10 个直接数据块占 1074～1083；两个一级索引块分别占 1084 和 2109，其子项覆盖 2048 个数据块；二级顶部索引块占 3134、其子索引块占 3135，后续数据块继续扩展。最后 8 字节来自写入模式在 `cut_len` 拼接处的边界，读回 `GHABCDEF` 证明跨块读写和二级索引定位正确。结果与 `picture/test-2.png` 一致。
+**结果分析**：小文件 16000 字节需要 4 个数据块（`ceil(16000/4096)=4`），实际索引为 1074～1077。读取起点为 `120 * 40 + 4 = 4804`，读取 40 字节覆盖字节偏移 4804～4843，对应逻辑块 1 的块内偏移 708～747，整个过程没有跨越 4096 字节的块边界；该检查验证的是连续写入后的非对齐偏移读取。大文件 174,940,000 字节需要 42,710 个数据块，跨越全部三个索引层级：前 10 个直接数据块占 1074～1083；两个一级索引块分别占 1084 和 2109，其子项覆盖 2048 个数据块；二级顶部索引块占 3134、其子索引块占 3135，后续数据块继续扩展。最后 8 字节的文件偏移为 `174,940,000 - 8 = 174,939,992`，位于逻辑块 `42,709`（块起始偏移 `174,936,064`）的块内偏移 `3928～3935`，完全位于最后一次写入的数据内部，既没有跨越文件块边界，也不位于两次 `cut_len` 写入的拼接处；`GHABCDEF` 来自最后一次写入的 `A`～`H` 循环数据模式（`17494` 字节块中最后 8 字节对应模式位置 6,7,0,1,2,3,4,5），用于验证二级间接索引区域的数据定位和读取。多次大批量写入覆盖了跨块写入及全部索引层级；跨块读取由自主测试的边界读取进一步验证。结果与 `picture/test-2.png` 一致。
 
 ![官方测试 2](lab-8需提交文件/tests/official-test-2.png)
 
@@ -563,7 +631,7 @@ Lab7 已将 `fs_init()` 放在 `proc_return()` 中：CPU0 创建首进程后，`
 - `ip_5` 为 `aaabb`：`ref = 1, inode_num = 4, valid_info = 1, type = DIR, nlink = 1, size = 64`，`index_list = [ 1075 0... ]`；
 - `read data: This is file context!`，最终 `test end`。
 
-**结果分析**：路径解析从 `ROOT_INODE` 开始逐层跳过 `///` 等连续斜杠，依次在根目录查 `AABBC`、在 inode 3 查 `aaabb`、在 inode 4 查 `file.txt`；普通查找返回文件 inode 5，父目录查找返回 inode 4 并把 `file.txt` 写入 `name`。查找前所有目录和文件 inode 已经 `put`，重新获取后仍能读到正确的磁盘目录项、文件内容和 inode 元数据，说明 `size/index` 写回和延迟加载有效。结果与 `picture/test-4.png` 一致。
+**结果分析**：路径解析从 `ROOT_INODE` 开始逐层跳过 `///` 等连续斜杠，依次在根目录查 `AABBC`、在 inode 3 查 `aaabb`、在 inode 4 查 `file.txt`；普通查找返回文件 inode 5，父目录查找返回 inode 4 并把 `file.txt` 写入 `name`。查找前所有目录和文件 inode 已经 `put`，重新获取后 inode 缓存失效并能通过底层 buffer 接口重新加载一致的目录项、文件内容和 inode 元数据，说明 `size/index` 写回后的状态一致性和延迟加载路径有效。需要指出，该测试没有主动清空 buffer cache，重新加载时底层 buffer 可能命中缓存，不能仅凭这一过程证明发生了实际 VirtIO 磁盘重读；源码中 `dentry_create/delete` 和 `inode_write_data` 在元数据变化后显式调用 `inode_rw(ip, true)` 经 `buffer_write` 写回，属于实现机制层面的保证。结果与 `picture/test-4.png` 一致。
 
 ![官方测试 4](lab-8需提交文件/tests/official-test-4.png)
 
@@ -577,7 +645,7 @@ Lab7 已将 `fs_init()` 放在 `proc_return()` 中：CPU0 创建首进程后，`
 
 - 先记录初始 inode bitmap 和 data bitmap 的已分配 bit 数及 FNV-1a 哈希，避免打印数千个块号；
 - 创建普通数据 inode 3，按逻辑块号生成规律数据 `pattern(block, offset) = ((block % 251 + offset) & 0xFF)`，连续写入逻辑块 `0～2058`（共 2059 个块），写入完成后检查 `size = 2059 * 4096 = 8,433,664`；
-- 保存 `index[10..12]` 等现场，执行 `inode_unlock` + `inode_put` 后再用原编号 `inode_get` + `inode_lock`，验证元数据从磁盘重新加载；
+- 保存 `index[10..12]` 等现场，执行 `inode_unlock` + `inode_put` 后再用原编号 `inode_get` + `inode_lock`，验证 inode 缓存失效后能够通过底层 buffer 接口重新加载一致的元数据；测试未主动清空 buffer cache，无法单独证明重新加载时发生了实际磁盘 I/O；
 - 检查直接项、两个一级索引块、二级顶部索引块和二级子索引项的计数，验证数据块 2059 个、索引块 4 个；
 - 从以下三个边界前 2 字节开始读取 4 字节，断言跨块字节符合写入规律：
   - 逻辑块 `9 → 10`：直接索引转为第一个一级间接索引块；
@@ -615,14 +683,14 @@ self-test: ALL PASS
 ### 13.3 结果分析
 
 - 初始 bitmap 中 inode 已分配 3 位（0、1、2），data 已分配 7 位（1067～1073），符合 mkfs 的根目录与两个预置文件布局。
-- 写入逻辑块 0～2058 后 `size = 8,433,664`，`index[10]=1084`、`index[11]=2109`、`index[12]=3134`、二级子索引块为 `3135`；重新 `get`、`lock` 后 `valid=1`、`size` 和索引值完全一致，说明 `inode_write_data()` 正确写回了大小和索引变化，且 `inode_lock()` 的延迟加载能从磁盘恢复元数据。
+- 写入逻辑块 0～2058 后 `size = 8,433,664`，`index[10]=1084`、`index[11]=2109`、`index[12]=3134`、二级子索引块为 `3135`；重新 `get`、`lock` 后 `valid=1`、`size` 和索引值与写入完成、释放 inode 引用前保存的状态一致，说明 inode 缓存失效后能够通过底层 buffer 接口重新加载一致的元数据。需要明确，本测试没有主动清空 buffer cache，重新加载时可能命中缓存，不能单独证明发生了实际 VirtIO 磁盘重读；源码中 `inode_write_data()` 在大小增长时调用 `inode_rw(ip, true)` 并经 `buffer_write` 写回，是显式写回机制。
 - 直接项 10 项、两个一级索引块各 1024 项、顶部索引块 1 项、二级子索引块 1 项，计算得到 2059 个数据块和 4 个索引块；写入后 data bitmap 从 7 位增至 2070 位，增量 `2063 = 2059 + 4`，与索引结构完全对应；inode bitmap 从 3 位增至 4 位。
-- 三个边界的 4 字节读取结果分别与规律数据一致：`7,8,10,11`、`27,28,30,31`、`47,48,50,51`，覆盖直接→一级、一级内跨索引块、一级→二级的跨块读写。
+- 三个边界的 4 字节读取结果分别与规律数据一致：`7,8,10,11`、`27,28,30,31`、`47,48,50,51`，覆盖直接→一级、一级内跨索引块、一级→二级的跨块读取及索引映射验证；自主测试写入采用按逻辑块逐块完整写入，不直接声称验证了单次跨块写入。
 - 删除后 inode bitmap 恢复为 `3` 位、哈希 `3ee59dc2`，data bitmap 恢复为 `7` 位、哈希 `1c009dba`，与初始记录完全相同，证明 2059 个数据块、4 个索引块（包括二级顶部和子索引块）及 inode 3 均被正确释放；递归删除没有遗漏索引块或数据块。
 
 ## 14. 实验总结与心得
 
-1. **磁盘元数据和内存缓存必须分开考虑**：`inode_disk_t` 负责持久化 `size/index/nlink` 等信息，`inode_t` 负责缓存、引用和锁。通过 `valid_info` 延迟加载和 `inode_rw()` 显式写回，可以在减少磁盘访问的同时，保证最后一次 `put` 重新 `get` 时能从磁盘恢复元数据。
+1. **磁盘元数据和内存缓存必须分开考虑**：`inode_disk_t` 负责持久化 `size/index/nlink` 等信息，`inode_t` 负责缓存、引用和锁。通过 `valid_info` 延迟加载和 `inode_rw()` 显式写回，可以在减少磁盘访问的同时，保证 inode 缓存失效后重新加载时能通过底层 buffer 接口得到一致的元数据；源码中的 `buffer_write` 是显式写回机制，而测试未主动清空 buffer cache，不能单独证明实际 VirtIO 磁盘 I/O。
 2. **引用计数和目录链接数承担不同职责**：`ref` 决定内存 inode 何时可以释放以及缓存槽位何时可复用，`nlink` 决定没有内存引用时是否真正删除磁盘资源和数据块。先 `ref--` 到 0 再检查 `nlink == 0`、先 `unlock` 再 `put` 的顺序是保证生命周期正确的基础。
 3. **三类同步资源要遵守边界**：`lk_inode_cache` 只保护短时间的槽位/引用操作；`slk` 保护磁盘元数据和较长的 inode 操作；buffer 的睡眠锁和自旋锁继续由 Lab7 的 buffer cache 维护。等待其他进程完成删除时必须在释放 `lk_inode_cache` 后使用 `slk`，并且要把 `inode_busy` 的清除安排在唤醒等待者之前。
 4. **三级索引的核心是层级边界和失败回滚**：逻辑块范围由 `INODE_INDEX_*`/`INODE_BLOCK_INDEX_*` 宏划分，一级和二级通过相对块号的商余定位；扩展时索引块本身也消耗数据区 bitmap，必须按需清零、及时写回修改后的索引块，并在失败时释放未挂接的新块。
@@ -635,7 +703,7 @@ self-test: ALL PASS
 
 ### 15.1 工具、模型与记录方式
 
-本实验使用的客户端为 **Claude Code**，实际模型为 **DeepSeek-V4.1-Flash**。所有 Lab8 阶段的 AI 协作摘要、修改范围和验证结果均按日期编号追加在仓库的 `docs/ai-usage.md` 中，未覆盖既有记录。教师提供的 README、类型定义、骨架函数、`mkfs` 根目录流程和官方测试属于课程材料，不计为本组实现；AI 在用户给出的阶段任务和约束下提出实现方案、修改代码或执行测试，采纳前由本组进行检查和编译/运行验证。
+本实验使用的客户端为 **Claude Code**，实际模型为 **DeepSeek-V4.1-Flash**。此外，本次 Lab8 还使用了 ChatGPT 的对话端进行辅助。所有可核实的 Claude Code/DeepSeek 阶段协作摘要、修改范围和验证结果均按日期编号追加在仓库的 `docs/ai-usage.md` 中，未覆盖既有记录；ChatGPT 对话端的具体模型与逐条交互未在仓库中单独归档，本报告不据此作额外推断。教师提供的 README、类型定义、骨架函数、`mkfs` 根目录流程和官方测试属于课程材料，不计为本组实现；AI 在用户给出的阶段任务和约束下提出实现方案、修改代码或执行测试，结果以已有的编译与测试记录为依据。
 
 ### 15.2 按模块的 AI 协作摘要
 
@@ -652,11 +720,11 @@ self-test: ALL PASS
 | `AI-20261223-02` | 修复超长路径分量截断 | 在 `__path_to_inode` 调用 `get_element` 前扫描原始分量长度，`>=60` 时释放当前引用返回 `NULL` | 临时内核 QEMU 测试验证 59 字节成功、60 字节普通/父目录失败且 root `ref=1` |
 | `AI-20261223-03` | 完善目录项 inode 编号合法性 | `dentry_create` 拒绝越界 `inode_num`；`__path_to_inode` 在 `inode_get` 前检查 `dentry_search` 结果范围并清理引用 | 临时内核 QEMU 测试验证非法插入不改变内容/size/bitmap、`ROOT_INODE=0` 可用、越界路径项返回 NULL 且引用平衡 |
 | `AI-20261223-04` | 自主测试、官方测试复跑与留证 | 编写并运行多级索引边界自测，复跑四组官方测试，整理纯串口日志，按 Lab7 方式生成五张终端样式截图并编写 `self-test.md` | 自测 `self-test: ALL PASS`；官方日志与既有记录一致；正式代码 `make -s build` 成功 |
-| `AI-20261223-05` | 撰写 Lab8 实验报告 | 结合源码、提交差异、测试日志和既有记录整理 `docs/lab-8.md` 结构与内容 | 本报告为 AI 辅助整理草稿，所有结果引用已有真实日志与提交，待人工核对 |
+| `AI-20261223-05` | 撰写 Lab8 实验报告 | 结合源码、提交差异、测试日志和既有记录整理 `docs/lab-8.md` 结构与内容 | 已完成报告整理，内容引用已有真实日志与提交记录；未经确认的人工审查不标记为已完成 |
 
 ### 15.3 真实交互示例与人工取舍
 
-- **阶段实现**：用户按 Lab8 README、前置 Spec 和类型定义分别提出“开始 Lab8 第一阶段，实现 inode 缓存、生命周期及锁管理”“开始 Lab8 第二阶段，实现文件块映射及数据读写”“开始 Lab8 第三阶段，实现目录项管理”“开始 Lab8 第四阶段，实现绝对路径及父目录解析”等任务，并给出不允许修改官方测试、删除断言、关闭 `-Werror` 或擅自增加 Lab9 功能等约束。AI 按阶段给出实现思路和代码修改，人工审查后通过编译检查，再由 `AI-20261222-17` 和后续复跑用官方测试验证。
+- **阶段实现**：用户按 Lab8 README、前置 Spec 和类型定义分别提出“开始 Lab8 第一阶段，实现 inode 缓存、生命周期及锁管理”“开始 Lab8 第二阶段，实现文件块映射及数据读写”“开始 Lab8 第三阶段，实现目录项管理”“开始 Lab8 第四阶段，实现绝对路径及父目录解析”等任务，并给出不允许修改官方测试、删除断言、关闭 `-Werror` 或擅自增加 Lab9 功能等约束。AI 按阶段给出实现思路和代码修改，并按任务约束完成编译检查，再由 `AI-20261222-17` 和后续复跑用官方测试验证。
 - **问题修复**：在官方测试通过后，用户分别提出“修复 Lab8 中 inode 并发删除与创建时可能触发 duplicate inode in cache 的问题”“修复 Lab8 中超长路径分量被截断后错误匹配已有文件的问题”“完善 Lab8 目录项管理中 inode 编号的合法性检查”。AI 对照实际提交 `0e35948` 的代码分析根因，实施最小修改，并分别在 `/tmp/inode-race`、`/tmp/huikernel-longname-test`、`/tmp/huikernel-inodenum-test` 临时环境完成定向验证；这些验证代码没有加入正式仓库，正式接口和教师提供的 `get_element`、`inode_print`、`dentry_print` 等保持不变。
 - **留证材料**：用户要求自主测试与官方测试复跑使用独立临时副本和 fresh 镜像，保存真实串口日志；截图要求最后明确采用与之前相同的获取方式，因此本报告引用的 PNG 均由本次真实日志渲染生成，并在 `docs/lab-8-test-logs/` 保留源日志，未复制教师参考图片，也未虚构测试数据。
 - **人工判断与证据**：所有测试结论以 `docs/lab-8-test-logs/` 的真实日志、`docs/lab-8需提交文件/tests/self-test.md` 以及 `picture/test-1..4.png` 对照为依据；`AI-20261222-12` 仅作 Spec 审查未修改原文，`AI-20261222-13`～`AI-20261223-04` 的代码修改均经过编译器 `-Wall -Werror` 检查、定向测试或四组官方测试验证。详细的原始提示、可见答复摘录、修改文件和验证命令见 `docs/ai-usage.md` 对应记录。

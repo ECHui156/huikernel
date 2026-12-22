@@ -65,6 +65,7 @@
 | 2026-12-23 | 完成 Lab8 自主测试、四组官方测试复跑与截图/自测文档留存 | `docs/lab-8-test-logs/`、`docs/lab-8需提交文件/tests/`、`docs/ai-usage.md` | 设计并实际运行“多级索引边界读写与资源回收测试”（对应 D1）；用最新 4097cec 代码在独立临时副本重跑四组官方测试并保存串口日志；按 Lab7 相同真实日志渲染方式生成五张终端截图并编写 self-test.md；不保留测试代码、不撰写完整报告、不提交推送 | 实现静态缓冲区按块写入 0..2058、元数据 reload、三处边界 4 字节读校验、2059 数据块+4 索引块检查、bitmap 计数/哈希恢复校验；独立临时副本重跑官方测试 1～4 并确认日志与现有 docs 记录逐字节一致；生成官方/自测 PNG 与 `self-test.md`，保存 `docs/lab-8-test-logs/self-test.log`；正式代码 `make -s build` 成功后清理生成物 | 已实际运行自主测试与四组官方测试并生成提交材料，等待人工审查；未修改正式源码/测试/断言/构建选项，测试代码仅存在临时副本；未执行 git add/commit/push | 自测串口输出 `self-test: ALL PASS`：初始 bitmap inode=3/data=7，size=8433664，index[10]=1084/index[11]=2109/index[12]=3134/child=3135，direct10+L1(1024+1024)+L2child1=2059 数据块、4 索引块，三步跨块读取 PASS，删除后 bitmap 计数/哈希恢复；官方测试 1～4 最新代码均完整通过且日志与既有记录一致；五张 PNG 存在；正式构建成功 |
 | 2026-12-23 | 撰写 Lab8 完整实验报告 | `docs/lab-8.md`、`docs/ai-usage.md` | 依据 Lab8 实际源码、提交历史、前置 Spec、Lab7 报告结构及已完成测试日志/截图撰写 15 节完整实验报告；仅完善报告与 AI 记录，不改源码、不重跑测试、不提交推送 | 创建 `docs/lab-8.md`（662 行）：涵盖实验目标、环境、来源划分、原理设计、磁盘/mkfs、inode 生命周期与锁、三级索引读写、目录项、路径解析、初始化衔接、三项修复对比、官方/自主测试分析、总结与 AI 使用记录 | 已生成报告草稿并更新台账，等待人工审查；未修改任何内核源码、官方测试、日志、截图或构建配置；未执行 git add/commit/push | 对照 `docs/lab-7.md` 章节风格，引用源码当前实现、提交 `4097cec` 与 `0e35948` 差异、四组官方日志、自主测试日志及五张真实截图；未虚构额外测试或环境数据 |
 | 2026-12-23 | 完成 Lab8 正式提交材料整理与最终一致性检查 | `docs/lab-8需提交文件/`、`docs/ai-usage.md` | 对照教师 Lab8 提交模板与 Lab7 组织形式，补齐前置Spec副本、单人提交模板、prompts.md、reflection.md，核对截图/自测文档/报告/日志/台账一致性；不修改内核源码、不重跑测试、不提交推送 | 原样复制根 `前置Spec.md`（`cmp` 一致）；填写单成员惠子谋分工并勾选已核验项目；编写 4 节 prompts 摘要和以 inode 并发编号复用竞争为主题的 reflection；检查 10 项必交文件、PNG 尺寸、链接、占位符与临时产物 | 已整理并完成静态一致性检查，等待人工确认；正式源码/测试未修改；未执行 git add/commit/push | 必交 10 文件存在且非空；`前置Spec.md` 与根目录 `cmp` 一致；五张 PNG 为有效 RGB PNG；`self-test.md` 图片链接合理；无错误标题/模板占位符；工作区未见磁盘镜像、编译产物或临时测试文件；`git -c core.whitespace=cr-at-eol diff --check` 通过 |
+| 2026-12-23 | 对 Lab8 报告、提交材料与 AI 记录进行最后准确性修订 | `docs/lab-8.md`、`docs/lab-8需提交文件/{prompts.md,reflection.md,tests/self-test.md}`、`docs/ai-usage.md` | 按用户复核意见修正官方测试2的读取位置分析、自主测试笔误与状态描述、inode 缓存重载和 buffer cache 结论、Mermaid 流程图、原理性伪代码标注、跨块验证范围、提交编号称谓及 ChatGPT 对话端使用披露；不修改源码、测试、日志、图片或重复跑测试 | 完成报告/提交文档最小修订：测试2小读取与末尾8字节块内定位、自测 reload 状态改写、统一缓存重载表述并说明未清空 buffer cache 不能证明实际磁盘 I/O、重写三级索引 Mermaid、说明 `buf_of()` 为原理性伪代码、补充 ChatGPT 对话端披露、移除“最新提交/草稿”等失效状态词 | 已按任务约束完成文档修订并记录；未确认的人工审查不标为已完成；未修改内核源码、测试、日志、图片，未执行 git add/commit/push | 核对计算：4804 位于逻辑块1偏移708～747，174,939,992 位于逻辑块42,709偏移3928～3935；`prompts.md`/`reflection.md`/`self-test.md` 状态与编号统一；必交10文件存在、`前置Spec.md` 与根目录 `cmp` 一致、图片链接有效；本机无 Mermaid CLI/解析器，已做括号/引号平衡与逐图人工语法检查；`git diff --check` 通过；未重跑测试 |
 
 ## 4. 单次协作详细记录模板
 
@@ -933,6 +934,24 @@
   - 工作区 `git status --short` 仅包含 `docs/ai-usage.md` 修改及新增/暂存的文档、日志和 PNG；未发现磁盘镜像、编译产物、`target/`、`.o` 或临时测试文件；`git -c core.whitespace=cr-at-eol diff --check` 通过；
   - 本轮未运行 QEMU、官方测试或自主测试，未改写 `docs/lab-8-test-logs/` 中既有日志。
 - **关联**：本记录 `AI-20261223-06`；相关记录 `AI-20261223-05`、`AI-20261223-04`、`AI-20261223-03`、`AI-20261223-02`、`AI-20261223-01`；分支 `lab-8`；起点提交 `4097cec`；文件 `docs/lab-8需提交文件/{前置Spec.md,Spec提交模板.md,prompts.md,reflection.md}`、`docs/ai-usage.md`；本轮尚未创建提交。
+
+### AI-20261223-07 · 2026-12-23 · Lab8 报告与提交材料最后准确性修订
+
+- **版本与范围**：`lab-8` 分支，代码基准为功能修复提交 `4097cec`；本轮仅修订 `docs/lab-8.md`、`docs/lab-8需提交文件/prompts.md`、`docs/lab-8需提交文件/reflection.md`、`docs/lab-8需提交文件/tests/self-test.md` 及 `docs/ai-usage.md`；不修改 `src/`、Makefile、官方测试、测试日志、现有图片及图片获取方式，不重复运行完整测试。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。另：本次 Lab8 还使用了 ChatGPT 的对话端进行辅助；本台账仅记录可核实的 Claude Code/DeepSeek 交互，不对 ChatGPT 的具体模型或未归档对话作推断。
+- **场景与输入**：用户要求最后核对并修正：官方测试2的小文件非对齐读取与大文件末尾8字节读取分析；`self-test.md` 中“与写入前一致”的时序笔误；inode 缓存重新加载与 buffer cache 命中/实际磁盘 I/O 的结论边界；多级索引 Mermaid 流程图的引号、步骤顺序和失败回滚；ChatGPT 对话端使用披露；`buf_of()` 伪代码说明、根 inode 0 空槽说明的位置、跨块读写/读取的准确范围、失效状态词以及 `4097cec` 统一称谓。
+- **AI 成果**：
+  - `docs/lab-8.md`：修正测试2结果为小文件块内偏移708～747、末尾8字节位于逻辑块42,709偏移3928～3935（不跨块、不在 `cut_len` 拼接处），解释 `GHABCDEF` 来自最后一次写入的 A～H 循环数据模式，说明大批量写入覆盖跨块写入及全部索引层级、跨块读取由自主测试补充验证；将 `buf_of()` 标注为原理性伪代码并说明实际 `buffer_get`/`buffer_put` 接口；将根 inode 编号 0 空槽说明移到源码静态/官方测试3分析；改写测试4、自主测试和总结中关于重新加载的结论，明确原测试未清空 buffer cache、不能单独证明实际 VirtIO 磁盘 I/O，同时保留 `inode_rw(ip,true)`/`buffer_write` 的显式写回机制；重写定位/扩展 Mermaid 图并统一所有流程图节点/边标签引号；更新 AI 披露与状态词，统一 `4097cec` 为功能修复提交/测试代码基准提交。
+  - `docs/lab-8需提交文件/tests/self-test.md`：测试目的、原理、预期、结果分析和结论统一为“inode 缓存失效后通过底层 buffer 接口重新加载一致元数据”，明确未清空 buffer cache 不能证明实际 VirtIO 磁盘重读；修正第332行附近为“与写入完成、释放 inode 引用前保存的状态一致”；明确自主测试写入为逐块完整写入、不直接声称验证单次跨块写入。
+  - `docs/lab-8需提交文件/prompts.md`、`reflection.md`：补充“本次 Lab8 还使用了 ChatGPT 的对话端进行辅助”的简要披露；统一 `4097cec` 称谓并简化 reflection 的 sequenceDiagram 文本。
+  - `docs/ai-usage.md`：追加本记录及汇总表行。
+- **人工处置**：已按用户列出的准确性修订项完成文档修改；不将未经确认的人工审查标记为已完成；未修改任何源码/测试/日志/图片，未执行 `git add`/`git commit`/`git push`。
+- **验证**：
+  - 计算核对：`120 * 40 + 4 = 4804`，逻辑块 1 的块内偏移为 `708～747`；`174,940,000 - 8 = 174,939,992`，逻辑块 `42,709` 起始偏移 `174,936,064`，块内偏移 `3,928～3,935`。
+  - 文本检查：核对报告、prompts、reflection、self-test 中 `4097cec` 称谓、跨块读写/读取范围、重新加载与 buffer cache 措辞、状态描述及 ChatGPT 披露一致；未发现“最新提交/最新代码/草稿/待人工审查/待提交”等失效状态词（历史 AI 台账保留原记录，不回溯改写）。
+  - Mermaid：本机无 `mmdc`/Mermaid CLI 或 Node 解析器，已对所有图检查节点/边标签引号与括号平衡并人工核查流程；未删除任何既有流程图；`locate_or_add_block` 流程图按源码区分已有映射返回、索引块/数据块按需分配、失败回滚、索引项写回和成功返回。
+  - 链接与材料：必交 10 个文件存在且非空；`前置Spec.md` 与根目录 `cmp` 一致；报告及 `self-test.md` 的 Markdown 图片链接有效；五张 PNG 未修改；`git diff --name-only` 仅包含本轮文档文件，未改 `src/`、Makefile、日志、图片；`git -c core.whitespace=cr-at-eol diff --check` 通过；本轮未运行 QEMU 或测试。
+- **关联**：本记录 `AI-20261223-07`；相关记录 `AI-20261223-06`、`AI-20261223-05`、`AI-20261223-04`、`AI-20261222-17`；分支 `lab-8`；代码基准 `4097cec`；文件 `docs/lab-8.md`、`docs/lab-8需提交文件/{prompts.md,reflection.md,tests/self-test.md}`、`docs/ai-usage.md`；本轮尚未创建提交。
 
 ### 记录 N：<任务名称>
 

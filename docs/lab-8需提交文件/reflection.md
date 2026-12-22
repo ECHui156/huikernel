@@ -19,14 +19,14 @@ sequenceDiagram
     participant L as lk_inode_cache
     participant BM as inode bitmap
     participant S as 缓存槽 slk
-    D->>L: inode_put: ref-- 到 0, inode_busy[idx]=true
+    D->>L: inode_put 将 ref 降为 0 并置 inode_busy[idx] 为 true
     D->>S: 获取 slk 后调用 inode_delete
-    D->>BM: bitmap_try_free_inode(N) 释放 inode N
-    C->>BM: bitmap_alloc_inode() 取得同一编号 N
+    D->>BM: bitmap_try_free_inode 释放 inode N
+    C->>BM: bitmap_alloc_inode 取得同一编号 N
     C->>L: 扫描 inode_cache
-    C-->>C: 看到 busy + 同编号 N，原逻辑 duplicate=true
-    C-->>C: panic!("inode_create: duplicate inode in cache")
-    D->>S: 原逻辑在释放 slk 之后才清除 inode_busy（期间共享状态不一致）
+    C-->>C: 看到 busy 与同编号 N，原逻辑 duplicate=true
+    C-->>C: panic duplicate inode in cache
+    D->>S: 原逻辑在释放 slk 之后才清除 inode_busy
 ```
 
 ### 2.2 问题表现
@@ -155,7 +155,7 @@ sleeplock_release(&ip->slk);
 
 ### 6.2 QEMU 官方回归与功能验证
 
-在完成修复后，使用最新提交 `4097cec` 的独立临时副本重新按 README 原文运行四组官方测试（每组 fresh `5,373,079,552` 字节磁盘镜像）：
+在完成修复后，使用功能修复提交 `4097cec` 的独立临时副本重新按 README 原文运行四组官方测试（每组 fresh `5,373,079,552` 字节磁盘镜像）：
 
 - 测试 1：inode 创建/引用计数/删除与 bitmap 变化通过；
 - 测试 2：小文件读写及大文件跨直接、一级、二级索引读写通过，输出 `size = 174940000`、`index_list = [1074..1083] [1084 2109] [3134]`、`read data: GHABCDEF`；

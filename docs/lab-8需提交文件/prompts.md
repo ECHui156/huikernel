@@ -1,8 +1,9 @@
 # Lab8 AI 协作摘要（prompts.md）
 
 - 使用工具：Claude Code（实际模型：DeepSeek-V4.1-Flash）。
+- 其他 AI 辅助：本次 Lab8 还使用了 ChatGPT 的对话端进行辅助；本文件仅对可核实的 Claude Code/DeepSeek 台账交互作摘要，不对 ChatGPT 的具体模型或未归档的逐条交互作额外推断。
 - 完整使用台账：`docs/ai-usage.md`。
-- 说明：以下内容是对实际协作任务的摘要，不是逐字对话；实际用户提示、可见答复摘录和验证记录保存在台账对应编号中。未使用其他客户端或未知模型替代，也不把教师提供的框架、类型定义和官方测试计为 AI 或本组原创实现。
+- 说明：以下内容是对实际协作任务的摘要，不是逐字对话；实际用户提示、可见答复摘录和验证记录保存在台账对应编号中。不把教师提供的框架、类型定义和官方测试计为 AI 或本组原创实现。
 
 ## 1. 前置 Spec D1–D3 的制定、审查与提交（2026-12-22）
 
@@ -59,5 +60,5 @@
   - `AI-20261223-01`：使用 `/tmp/inode-race` 的本地宿主 pthread 测试桩直接编译实际 `inode.c` 修复前/后版本，fake `bitmap_try_free_inode` 在清除 inode 3 位后设置窗口标志并睡眠 200ms；修复前触发 `PANIC: inode_create: duplicate inode in cache` 退出 2，修复后输出 `race_test: PASS waited_ms=200 alloc_calls=2 inode_num=3` 退出 0。该证据是本地模拟并发窗口，不是 QEMU 官方测试。
   - `AI-20261223-02`：在 `/tmp/huikernel-longname-test` 临时内核 QEMU 副本验证 59 字节名称普通/父目录查找成功、60 字节同前缀路径均被拒绝，root 引用计数保持 1。
   - `AI-20261223-03`：在 `/tmp/huikernel-inodenum-test` 临时内核 QEMU 副本验证非法 inode 编号插入失败、根目录内容/size/bitmap 不变、空目录不分配数据块、`ROOT_INODE=0` 可正常插入、越界路径项查找失败且引用平衡。
-  - `AI-20261223-04`：修复后在独立临时副本基于最新 `4097cec` 重跑 README 四组官方测试，均完整结束且串口日志与既有 `docs/lab-8-test-logs/test-1.log`～`test-4.log` 逐字节一致；同轮自主测试 `self-test: ALL PASS`。正式源码之外的定向测试均位于 `/tmp`，未加入仓库。
+  - `AI-20261223-04`：修复后在独立临时副本基于功能修复提交 `4097cec` 重跑 README 四组官方测试，均完整结束且串口日志与既有 `docs/lab-8-test-logs/test-1.log`～`test-4.log` 逐字节一致；同轮自主测试 `self-test: ALL PASS`。正式源码之外的定向测试均位于 `/tmp`，未加入仓库。
 - **关联提交**：`4097cec`（三项修复；前序官方测试基线 `0e35948`）。
