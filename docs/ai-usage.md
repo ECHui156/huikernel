@@ -62,6 +62,9 @@
 | 2026-12-23 | 修复 Lab8 inode 并发删除/创建竞争导致的 duplicate inode panic | `src/kernel/fs/inode.c`、`docs/ai-usage.md` | 区分同编号 busy 且 ref=0 的删除中槽位与真正活跃重复缓存；inode_create 等待删除完成并重新扫描，保留已申请 inode 编号；检查等待/唤醒、锁序与忙标记清除时序，并做定向并发验证 | `inode_create` 增加 `deleting_ip`：busy 同编号 ref==0 等待其 `slk` 后重新扫描，busy ref>0 或非 busy active 同编号仍 panic；将 `inode_busy[idx]=false` 移到释放 `slk` 之前（inode_create/inode_put），等待时先释放 `lk_inode_cache` 再调用睡眠锁 acquire/release；`inode_num` 仅在循环外申请一次 | 已按最小范围修复，保留真正重复缓存检查，未改接口、`inode_delete` 释放逻辑或公共头文件；等待人工审查；未执行 git add/commit/push | `riscv64-linux-gnu-gcc` 以项目 `-Wall -Werror` 等参数编译 `inode.c` 通过；临时宿主 pthread 定向验证实际 `inode.c` 修复前后：修复前在 bitmap 释放后窗口触发 `PANIC: inode_create: duplicate inode in cache` 退出 2，修复后 `race_test: PASS waited_ms=200 alloc_calls=2 inode_num=3`（等待删除完成复用 inode3，无重复 bitmap 申请）；未重跑 QEMU 官方测试 |
 | 2026-12-23 | 修复 Lab8 超长路径分量截断误匹配问题 | `src/kernel/fs/dentry.c`、`docs/ai-usage.md` | 在 `__path_to_inode` 每轮调用 `get_element` 前检查原始路径分量长度，分量长度 >= MAXLEN_FILENAME 时释放当前 inode 引用并返回 NULL；普通路径与父目录查找含末级分量均生效 | 在 `__path_to_inode` 循环内跳过连续 `/` 后扫描原始分量到 `/` 或 `\0`，长度 >=60 立即 `inode_put(cur)` 返回 NULL；保留教师 `get_element` 及根路径/连续斜杠/父目录语义；59 字节名称继续正常查找 | 已按最小范围修改并等待人工审查；未改 `get_element`、公共接口或其他模块；未执行 git add/commit/push | `dentry.c` 以项目 `-Wall -Werror` 等参数编译通过；临时内核 QEMU 定向测试：59 字节名称普通/父目录查找 PASS，60 字节同前缀名称两种查找均拒绝，root 引用计数保持 1；未重跑完整官方测试 |
 | 2026-12-23 | 完善 Lab8 目录项 inode 编号合法性检查 | `src/kernel/fs/dentry.c`、`docs/ai-usage.md` | 在 dentry_create 插入前检查 inode_num < sb.total_inodes，在 __path_to_inode 取得 dentry_search 结果后、inode_get 前检查编号范围；保留 ROOT_INODE=0 合法性 | 增加 `extern super_block_t sb;`；dentry_create 非法编号直接返回 `(uint32)-1` 且不分配/修改；路径查找对 INVALID_INODE_NUM 或越界编号解锁并 put 当前 inode 返回 NULL；未做 bitmap 扫描 | 已按最小范围修改并等待人工审查；未改 get_element/接口/正常语义；未执行 git add/commit/push | `dentry.c` 编译通过；临时内核 QEMU 测试验证非法编号无法插入、根目录内容/size/bitmap 不变、空目录不分配块、ROOT_INODE=0 可插入、越界路径项查找失败且引用平衡；未重跑完整官方测试 |
+| 2026-12-23 | 完成 Lab8 自主测试、四组官方测试复跑与截图/自测文档留存 | `docs/lab-8-test-logs/`、`docs/lab-8需提交文件/tests/`、`docs/ai-usage.md` | 设计并实际运行“多级索引边界读写与资源回收测试”（对应 D1）；用最新 4097cec 代码在独立临时副本重跑四组官方测试并保存串口日志；按 Lab7 相同真实日志渲染方式生成五张终端截图并编写 self-test.md；不保留测试代码、不撰写完整报告、不提交推送 | 实现静态缓冲区按块写入 0..2058、元数据 reload、三处边界 4 字节读校验、2059 数据块+4 索引块检查、bitmap 计数/哈希恢复校验；独立临时副本重跑官方测试 1～4 并确认日志与现有 docs 记录逐字节一致；生成官方/自测 PNG 与 `self-test.md`，保存 `docs/lab-8-test-logs/self-test.log`；正式代码 `make -s build` 成功后清理生成物 | 已实际运行自主测试与四组官方测试并生成提交材料，等待人工审查；未修改正式源码/测试/断言/构建选项，测试代码仅存在临时副本；未执行 git add/commit/push | 自测串口输出 `self-test: ALL PASS`：初始 bitmap inode=3/data=7，size=8433664，index[10]=1084/index[11]=2109/index[12]=3134/child=3135，direct10+L1(1024+1024)+L2child1=2059 数据块、4 索引块，三步跨块读取 PASS，删除后 bitmap 计数/哈希恢复；官方测试 1～4 最新代码均完整通过且日志与既有记录一致；五张 PNG 存在；正式构建成功 |
+| 2026-12-23 | 撰写 Lab8 完整实验报告 | `docs/lab-8.md`、`docs/ai-usage.md` | 依据 Lab8 实际源码、提交历史、前置 Spec、Lab7 报告结构及已完成测试日志/截图撰写 15 节完整实验报告；仅完善报告与 AI 记录，不改源码、不重跑测试、不提交推送 | 创建 `docs/lab-8.md`（662 行）：涵盖实验目标、环境、来源划分、原理设计、磁盘/mkfs、inode 生命周期与锁、三级索引读写、目录项、路径解析、初始化衔接、三项修复对比、官方/自主测试分析、总结与 AI 使用记录 | 已生成报告草稿并更新台账，等待人工审查；未修改任何内核源码、官方测试、日志、截图或构建配置；未执行 git add/commit/push | 对照 `docs/lab-7.md` 章节风格，引用源码当前实现、提交 `4097cec` 与 `0e35948` 差异、四组官方日志、自主测试日志及五张真实截图；未虚构额外测试或环境数据 |
+| 2026-12-23 | 完成 Lab8 正式提交材料整理与最终一致性检查 | `docs/lab-8需提交文件/`、`docs/ai-usage.md` | 对照教师 Lab8 提交模板与 Lab7 组织形式，补齐前置Spec副本、单人提交模板、prompts.md、reflection.md，核对截图/自测文档/报告/日志/台账一致性；不修改内核源码、不重跑测试、不提交推送 | 原样复制根 `前置Spec.md`（`cmp` 一致）；填写单成员惠子谋分工并勾选已核验项目；编写 4 节 prompts 摘要和以 inode 并发编号复用竞争为主题的 reflection；检查 10 项必交文件、PNG 尺寸、链接、占位符与临时产物 | 已整理并完成静态一致性检查，等待人工确认；正式源码/测试未修改；未执行 git add/commit/push | 必交 10 文件存在且非空；`前置Spec.md` 与根目录 `cmp` 一致；五张 PNG 为有效 RGB PNG；`self-test.md` 图片链接合理；无错误标题/模板占位符；工作区未见磁盘镜像、编译产物或临时测试文件；`git -c core.whitespace=cr-at-eol diff --check` 通过 |
 
 ## 4. 单次协作详细记录模板
 
@@ -869,6 +872,67 @@
     - `reference balance after invalid path: PASS`
   - 按任务要求未重新运行完整官方测试；临时测试目录与日志位于 `/tmp`，未加入仓库。
 - **关联**：本记录 `AI-20261223-03`；相关记录 `AI-20261223-02`、`AI-20261223-01`、`AI-20261222-17`；分支 `lab-8`；起点提交 `0e35948`；文件 `src/kernel/fs/dentry.c`、`docs/ai-usage.md`；本轮尚未创建提交。
+
+### AI-20261223-04 · 2026-12-23 · 完成 Lab8 自主测试、官方测试复跑与留证材料
+
+- **版本与范围**：`lab-8` 分支，起点提交 `4097cec`；在独立临时副本中运行自主测试与四组 README 官方测试，保存日志、终端样式截图并编写 `self-test.md`；不修改正式内核源码，不长期保留测试入口，不撰写完整实验报告，不提交或推送。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求设计并实际运行“多级索引边界读写与资源回收测试”（对应 D1）：记录初始 bitmap，创建数据 inode，使用静态缓冲区连续写入逻辑块 0～2058，保持 `nlink=1` 执行 unlock/put 后重新 get/lock 验证元数据，读取 9→10、1033→1034、2057→2058 三个边界前 2 字节起的 4 字节，检查 2059 数据块和 4 索引块、删除后 bitmap 恢复；同时要求用最新代码在独立临时副本重跑四组官方测试、核对/保存串口日志，按 Lab7 已有方式生成五张截图，编写 `self-test.md`，检查正式构建与工作区并更新台账。用户最后明确“上文关于截图方式的要求无效，采取与之前相同的获取截图方式”，故沿用 Lab7 的真实串口日志 PIL 终端面板渲染方式。
+- **人工判断与依据**：
+  - 自主测试目标文件大小为 `2059 * 4096 = 8433664` 字节；`index[10..11]` 为两个一级索引块（各 1024 项），`index[12]` 指向二级顶部索引块，二级子索引块首项指向逻辑块 2058。
+  - bitmap 状态采用已分配 bit 计数与整个 bitmap 区域 FNV-1a 哈希记录，避免打印数千块号；删除后计数与哈希均应恢复初始值。
+  - 四组官方测试代码由 `README.md` 代码块原样提取到独立临时副本；每组使用 `git archive HEAD` + fresh `target/mkfs/disk.img`，大文件测试等待完整结束；最新代码运行日志与现有 `docs/lab-8-test-logs/test-1.log`～`test-4.log` 逐字节一致。
+  - 截图基于上述真实 QEMU 串口日志，使用与 Lab7 相同的 DejaVuSansMono 终端样式（背景 `(24,26,29)`、标题栏 `(45,49,54)`、正文 `(220,223,228)`、绿色命令提示），未复制教师参考图片，未伪造输出。
+- **AI 成果**：
+  - 临时副本 `fs.c` 插入辅助函数（`selftest_pattern`、`selftest_bitmap_stat`、`selftest_count_entries`、`selftest_read_entry`）与测试主体，使用静态 `selftest_block_buf[BLOCK_SIZE]`/`selftest_read_buf[4]`；实测日志保存为 `docs/lab-8-test-logs/self-test.log`。
+  - 编写 `docs/lab-8需提交文件/tests/self-test.md`：包含测试名称、目的、D1 对应关系、原理、环境、完整可复现代码、步骤、预期、完整实际输出、结果分析、结论与截图引用。
+  - 生成并保存五张 PNG：`official-test-1.png`（752×1118）、`official-test-2.png`（958×1094）、`official-test-3.png`（752×1430）、`official-test-4.png`（752×782）、`self-test.png`（1409×806）。
+  - 更新 `docs/ai-usage.md`：追加本记录与汇总表行。
+- **人工处置**：自主测试与四组官方测试已实际运行并生成全部留证材料，等待人工审查；正式 `src/` 源码、官方测试、断言、编译选项与默认入口均未修改；测试副本与临时镜像运行后已清理；未执行 `git add`/`git commit`/`git push`。
+- **验证**：
+  - 自主测试实际串口关键结果：初始 bitmaps `inode used=3 hash=3ee59dc2, data used=7 hash=1c009dba`；写入后 `size=8433664`、`index[10]=1084,index[11]=2109,index[12]=3134,child=3135`；重新 `get/lock` 后 `valid=1,type=0,size=8433664` 且索引一致；索引检查 `direct=10,l1[10].entries=1024,l1[11].entries=1024,top.entries=1,l2child.entries=1 -> data_blocks=2059 index_blocks=4`；写入后 bitmap `inode used=4,data used=2070 (delta=2063)`；三处边界读取分别为 `7,8,10,11`、`27,28,30,31`、`47,48,50,51` 均 PASS；删除后 `inode used=3 hash=3ee59dc2`、`data used=7 hash=1c009dba` 与初始一致，输出 `self-test: ALL PASS`。
+  - 官方测试最新代码复跑：四组均完整输出 `test begin`～`test end`、无 panic/断言失败，临时镜像均为 `5373079552` 字节；清理后的实际串口日志与现有 `docs/lab-8-test-logs/test-1.log`～`test-4.log` 逐字节一致。
+  - 截图文件存在且 `file` 确认为有效 RGB PNG；`self-test.md` 中嵌入代码与实际临时副本插入代码一致；正式工作区 `make -s build` 返回 `===== make success! =====`，随后 `make -s clean` 清理生成物，工作区仅保留新增文档/日志/截图待审查。
+- **关联**：本记录 `AI-20261223-04`；相关记录 `AI-20261223-03`、`AI-20261222-17`、`AI-20261222-16`；分支 `lab-8`；起点提交 `4097cec`；文件 `docs/lab-8-test-logs/self-test.log`、`docs/lab-8需提交文件/tests/self-test.md`、`official-test-1..4.png`、`self-test.png`、`docs/ai-usage.md`；本轮尚未创建提交。
+
+### AI-20261223-05 · 2026-12-23 · 撰写 Lab8 完整实验报告
+
+- **版本与范围**：`lab-8` 分支，当前代码基准 `4097cec`；本轮仅新增 `docs/lab-8.md` 并更新 `docs/ai-usage.md`，不修改任何内核源码、官方测试、日志、截图或构建配置，不重新运行已有测试，不自动提交或推送。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求依据当前 lab-8 分支实际实现及已完成测试撰写 `docs/lab-8.md`，参考 `docs/lab-7.md` 的结构、篇幅、语言和排版，按建议的 15 节组织；明确要求区分教师框架、Lab7 已有功能和本组实现，重点解释 `inode_disk_t`/`inode_t`、`ref`/`nlink`、`valid_info`、`inode_busy`、自旋锁/睡眠锁、三级索引计算公式与递归释放、跨块读写/EOF/溢出/用户复制、目录项空槽与 `size`、路径逐层解析和引用释放，重点分析 `0e35948` 到 `4097cec` 的三项修复，并使用真实日志与截图引用。
+- **AI 成果**：
+  - 新建 `docs/lab-8.md`（15 节、662 行），按 `docs/lab-7.md` 的章节层级和中文技术报告风格撰写，包含表格、Mermaid 流程图和简短关键代码片段；
+  - 明确教师提供、Lab7 继承与本组 Lab8 实现的来源边界，记录 `3e24ea5`、`a21c009`、`8eb8a27`、`2d1735c`、`0e35948`、`4097cec` 等提交节点；
+  - 结合实际源码说明 inode 生命周期、三级索引范围（0–9、10–2057、2058 起）、`INODE_INDEX_*`/`INODE_BLOCK_INDEX_*`/`INODE_MAX_SIZE` 公式、按需扩展与递归释放、跨块读写与用户/内核复制方向、目录项管理和绝对路径解析；
+  - 详细记录 inode 并发删除/创建竞争、超长路径分量截断、非法 inode 编号三项修复的现象、根因、方案和定向验证结果；四组官方测试与自主测试分析引用 `docs/lab-8-test-logs/`、`docs/lab-8需提交文件/tests/` 中已有真实日志、截图和 `self-test.md`；
+  - 追加本节 AI 记录及汇总表行。
+- **人工处置**：仅按已有源码和测试证据整理报告草稿，等待人工审查；未修改正式源码/测试/日志/截图/构建配置，未执行 `git add`/`git commit`/`git push`。
+- **验证**：
+  - 逐项对照 `src/kernel/fs/type.h`、`inode.c`、`dentry.c`、`fs.c`、`mkfs.c` 及 `git diff 0e35948 4097cec`，确认报告中的函数职责、宏范围、提交差异与实际代码一致；
+  - 核对 `docs/lab-8-test-logs/test-1.log`～`test-4.log`、`self-test.log`、`self-test.md` 和五张 PNG 存在及关键数值引用一致；
+  - `git -c core.whitespace=cr-at-eol diff --check` 通过；本轮未运行 QEMU、官方测试或自主测试，未改写既有测试记录。
+- **关联**：本记录 `AI-20261223-05`；相关记录 `AI-20261223-04`、`AI-20261223-03`、`AI-20261223-02`、`AI-20261223-01`、`AI-20261222-17`；分支 `lab-8`；起点提交 `4097cec`；文件 `docs/lab-8.md`、`docs/ai-usage.md`；本轮尚未创建提交。
+
+### AI-20261223-06 · 2026-12-23 · 完成 Lab8 正式提交材料整理与最终一致性检查
+
+- **版本与范围**：`lab-8` 分支，当前代码基准 `4097cec`；本轮仅整理 `docs/lab-8需提交文件/` 下的提交文档并更新 `docs/ai-usage.md`；不修改已实现的内核源码、官方测试、日志、截图或构建配置，不重复运行测试，不自动暂存、提交或推送。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求参考 `docs/lab-7需提交文件/` 和教师 Lab8 当前提交模板，确保提交目录包含前置Spec、Spec提交模板、prompts、reflection、四组官方截图、自测文档/截图；原样复制根目录 `前置Spec.md`；依据真实 Git 历史、`docs/ai-usage.md` 编写 3～4 次代表性 AI 协作摘要；围绕 inode 并发删除/创建编号复用竞争撰写 reflection（对应 D2，AI 代码质量问题，结合 `0e35948` 与 `4097cec`）；逐项检查材料完整性、截图真实性与清晰度、相对链接、内容一致性、残留模板/其他 Lab 内容、AI 记录、工作区状态及 Git diff。
+- **AI 成果**：
+  - 原样复制根目录 `前置Spec.md` 到 `docs/lab-8需提交文件/前置Spec.md`，`cmp` 确认两份一致；根目录原模板和 Spec 未修改；
+  - 创建 `docs/lab-8需提交文件/Spec提交模板.md`：说明实际由惠子谋一人完成，表格仅列惠子谋负责 D1/D2/D3，所有必交项目均依据已存在且已验证的材料勾选 `[x]`；
+  - 创建 `docs/lab-8需提交文件/prompts.md`：整理 4 节摘要（前置 Spec 制定与审查；inode 生命周期/多级索引/读写；目录项与路径；并发竞争及两个边界修复），标注工具 Claude Code、实际模型 DeepSeek-V4.1-Flash，区分摘要与逐字原文，列出真实修改、审查依据、验证和提交 ID；
+  - 创建 `docs/lab-8需提交文件/reflection.md`：以 inode 并发删除/创建编号复用竞争为题，按背景、修复前时序、现象、根因、D2 判断依据、修复方案、本地宿主定向验证与 QEMU 官方回归的区分、实验反思展开，引用 `0e35948`、`4097cec` 和关键代码；
+  - 保留并核对现有 `docs/lab-8需提交文件/tests/self-test.md` 与五张 PNG，未重写已有测试材料。
+- **人工处置**：已完成材料补齐和静态一致性检查，等待人工最终确认；未修改正式内核源码/测试/日志/截图，未执行 `git add`/`git commit`/`git push`。
+- **验证**：
+  - 必交 10 个文件全部存在且非空：`前置Spec.md`、`Spec提交模板.md`、`prompts.md`、`reflection.md`、`tests/official-test-1..4.png`、`tests/self-test.md`、`tests/self-test.png`；
+  - `cmp 前置Spec.md docs/lab-8需提交文件/前置Spec.md` 返回一致；`Spec提交模板.md` 仅保留单一实际成员，未虚构第二成员；
+  - 五张 PNG 经 PIL 读取均为有效 RGB 图像（752×1118、958×1094、752×1430、752×782、1409×806），来源为已完成真实日志；`docs/lab-8需提交文件/tests/self-test.md` 的 `self-test.png` 相对链接存在，`docs/lab-8.md` 五张图片链接此前已核对存在；
+  - 检查提交文档中的提交编号（`a21c009`、`8eb8a27`、`2d1735c`、`0e35948`、`4097cec`）与 Git 历史/台账一致；未发现模板占位符或伪造材料；`Lab7` 仅作为前序依赖/结构参考出现；
+  - 工作区 `git status --short` 仅包含 `docs/ai-usage.md` 修改及新增/暂存的文档、日志和 PNG；未发现磁盘镜像、编译产物、`target/`、`.o` 或临时测试文件；`git -c core.whitespace=cr-at-eol diff --check` 通过；
+  - 本轮未运行 QEMU、官方测试或自主测试，未改写 `docs/lab-8-test-logs/` 中既有日志。
+- **关联**：本记录 `AI-20261223-06`；相关记录 `AI-20261223-05`、`AI-20261223-04`、`AI-20261223-03`、`AI-20261223-02`、`AI-20261223-01`；分支 `lab-8`；起点提交 `4097cec`；文件 `docs/lab-8需提交文件/{前置Spec.md,Spec提交模板.md,prompts.md,reflection.md}`、`docs/ai-usage.md`；本轮尚未创建提交。
 
 ### 记录 N：<任务名称>
 

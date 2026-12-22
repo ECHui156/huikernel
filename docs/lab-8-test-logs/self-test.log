@@ -1,0 +1,29 @@
+cpu 0 is booting!
+cpu 1 is booting!
+
+disk layout information:
+1. super block:  block[0]
+2. inode bitmap: block[1 - 2]
+3. inode region: block[3 - 1026]
+4. data bitmap:  block[1027 - 1066]
+5. data region:  block[1067 - 1311786]
+block size = 4096 Byte, total size = 5124 MB, total inode = 65536
+
+============= self-test begin =============
+[1] initial bitmaps: inode used=3 hash=3ee59dc2, data used=7 hash=1c009dba
+[2] create data inode_num=3, write logical blocks 0..2058
+    write complete: size=8433664
+[3] cached index: index[10]=1084 index[11]=2109 index[12]=3134 child=3135
+[4] reload inode_num=3: valid=1 type=0 size=8433664 index[10]=1084 index[11]=2109 index[12]=3134
+[5] index check: direct=10 l1[10].entries=1024 l1[11].entries=1024 top.entries=1 l2child.entries=1 -> data_blocks=2059 index_blocks=4
+    bitmaps after write: inode used=4, data used=2070 (delta=2063)
+[6] boundary reads (4 bytes starting 2 bytes before boundary):
+    block 9->10 @40958 bytes=7,8,10,11 expected=7,8,10,11 PASS
+    block 1033->1034 @4235262 bytes=27,28,30,31 expected=27,28,30,31 PASS
+    block 2057->2058 @8429566 bytes=47,48,50,51 expected=47,48,50,51 PASS
+[7] delete inode 3 (nlink=0, unlock, put)
+    bitmaps after delete: inode used=3 hash=3ee59dc2 (init=3ee59dc2), data used=7 hash=1c009dba (init=1c009dba)
+    inode bitmap restored: PASS
+    data bitmap restored: PASS
+self-test: ALL PASS
+============= test end =============
