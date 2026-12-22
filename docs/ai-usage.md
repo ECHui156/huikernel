@@ -50,6 +50,7 @@
 | 2026-12-22 | 独立核查并最小修复教师 Lab7 `mkfs` 的 32 位文件偏移溢出（磁盘镜像仅 4 GiB） | `src/mkfs/mkfs.c`、`docs/ai-usage.md` | 独立核查 `mkfs` 磁盘镜像容量计算问题；对照教师原始版本与课程材料确认修改范围；最小修复文件偏移计算，审查 `block_write`/`block_read` 偏移与返回值；单独说明 `block_read` 的其他接口错误；在临时副本验证镜像大小、超级块、4 GiB 边界/末块读写与官方测试 1/3/2；不执行 git add/commit/push | 已确认教师原始 `block_write`/`block_read` 中 `BLOCK_SIZE * block_num` 按 32 位 `unsigned int` 乘法回绕，实际镜像仅 4 GiB；已用 `off_t offset = (off_t)block_num * BLOCK_SIZE;` 并将 `lseek` 返回值与 `offset` 比较（仅修改 `src/mkfs/mkfs.c`）；另发现 `block_read` 第 57 行误用 `write` 而非 `read`，与容量修复无关，单独说明未改 | 已按最小范围修改并验证，等待人工审查；未修改磁盘布局/超级块/魔数/块大小/inode 与数据块数量、官方测试/预期输出、VirtIO 驱动、默认 `N_BUFFER`、`initcode.c` 或编译参数；未执行 git add/commit/push | 旧版固定编译生成镜像逻辑 `4,294,967,296` 字节而 superblock 声明 `5,373,079,552`；修复后新镜像逻辑 `5,373,079,552` 字节、实际占用 `5,373,083,648` 字节；超级块字段全部匹配；block 1048575/1048576/1311786 与低块 5000 读写位置正确、邻居块及 superblock 未覆盖；官方测试 1/3/2 clean build 通过；`block_read` 测试证实误将调用者缓冲写入磁盘 |
 | 2026-12-22 | 修复 buffer 耗尽时 bitmap 操作失败但系统调用仍返回成功的问题 | `src/kernel/fs/bitmap.c`、`src/kernel/fs/method.h`、`src/kernel/syscall/sysfunc.c`、`docs/ai-usage.md` | 核查并落实 A–D 方案：`bitmap_clear` 返回 bool、新增带返回值的 `bitmap_try_free_block/inode` 与 `bitmap_try_print` 兼容包装、系统调用将失败传播为 `-1`、内部 `bitmap_search_and_set` 区分 `BITMAP_FOUND/FULL/ERROR`；在独立临时副本验证 buffer 耗尽、释放重试、flush 后复用、重复/越界释放、跨 bitmap block 扫描及官方测试 1/3/2；不执行 git 操作 | `bitmap.c` 新增 `bitmap_result_t` 与三态搜索、`bitmap_clear` 返回 bool（buffer 获取失败或已空闲返回 false 且所有成功获取路径均 `buffer_put`）、`bitmap_try_free_block/inode` 及原 void 包装、`bitmap_try_print` 成功遍历返回 true/失败打印后返回 false；`method.h` 声明新接口；`sysfunc.c` 的 `sys_free_block/sys_free_inode/sys_show_bitmap` 传播成功 0/失败 -1 | 已按最小范围实现并验证，等待人工审查；保留教师原公共 void 接口、跨块扫描/最后有效位逻辑/原打印格式、断言和 `-Werror`；未修改官方测试、`virtio.c`、Makefile、`前置Spec.md`、默认 `N_BUFFER`、`initcode.c`；未执行 git add/commit/push | 临时副本 `N_BUFFER_TEST=8` 自定义测试 `bitmap_status_test: PASS`：8 个 buffer 全活跃时 `free_block/free_inode/show_bitmap` 均返回 -1 且打印 `buffer_get failed`，`show_buffer` 保持 8 active/0 inactive；释放 buffer 后重试成功，flush 后位图清空并可重新申请 1067 与 inode 0；重复释放返回 -1、越界返回 -1 且位图不变；写满首块 bitmap 后分别扫描到下一块返回数据块 33835、inode 32768；`alloc_exhaust_test: PASS`；官方测试 1/3/2 通过 |
 | 2026-12-22 | 修复同一进程重复获取尚未归还 buffer 的自死锁 | `src/kernel/fs/buf.c`、`docs/ai-usage.md` | 核查睡眠锁/自旋锁/proc 睡眠唤醒锁顺序，判断 recommended active hit 检查 `sleeplock_holding` 方案是否安全；在 `buffer_get` active hit 分支先检查当前进程是否已持有目标睡眠锁，若已持有则释放 `lk_buf_cache` 返回 `NULL`；验证同进程重复获取、bitmap 间接获取、跨进程等待交接及官方测试 1/3/2；保留已有 bitmap 修复，不执行 git 操作 | 确认不存在 `slk.lock → lk_buf_cache` 反向嵌套，新增 `lk_buf_cache → slk.lock` 顺序安全；`buf.c` 在 active hit 修改 `ref`/LRU 前加入 `sleeplock_holding(&node->buf.slk)` 检查，命中则释放全局自旋锁返回 `NULL`，不改变其他路径 | 已按推荐最小方案实现并验证，等待人工审查；未改睡眠锁为递归、未直接返回已持有指针、未加忙等待/新全局锁、未改 LRU 规则/断言/官方测试/前置Spec；保留此前 bitmap 错误传播修改；未执行 git add/commit/push | `N_BUFFER_TEST=8` 临时副本 `self_reget_test: PASS`（同进程重复获取 5000/已持有中间块 5001 均立即 -1，show_buffer active 顺序 5000/5001/5002 且 ref 均 1，读写/put/重获取正常）；`indirect_bitmap_test: PASS`（持 bitmap block 时 alloc/free/show 均 -1 并输错，put 后正常）；`cross_proc_test: PASS`（子进程等待父进程 put 后获得 block 6000）；官方测试 1/3/2 通过 |
+| 2026-12-22 | 修复教师 mkfs 辅助程序 `block_read` 误用 `write` 的最小语义错误 | `src/mkfs/mkfs.c`、`docs/ai-usage.md` | 在保留 434d5f7 的 `off_t` 偏移修复前提下，仅将 `block_read` 中误用的 `write(disk_fd, buf, BLOCK_SIZE)` 改为 `read(disk_fd, buf, BLOCK_SIZE)`；不改变 `block_write`、布局/常量/内核/驱动/Makefile/测试；更新台账且不执行 git 操作 | 确认问题来自教师原始辅助程序且主流程未调用 `block_read`；仅修改 `src/mkfs/mkfs.c` 第 57 行一个调用，保留 `off_t offset` 与 `lseek` 校验及其余逻辑 | 已按单行最小修改并验证，等待人工审查；未修改 `block_write`、`off_t` 修复、超级块、磁盘布局、`mkfs.h`、内核、VirtIO、Makefile、官方测试或格式；未执行 git add/commit/push | `gcc -Werror -Wall -I.` 编译通过；临时主机测试 `host_block_read_test: PASS`（block_read block 1048576/2 正确读入调用者缓冲且磁盘不变，block_write block 3 仍正常）；mkfs 主流程 fresh 镜像逻辑大小 `5373079552` 字节、超级块 `magic=0x12341234/block_size=4096/total_blocks=1311787` 正常；临时文件已清理 |
 
 ## 4. 单次协作详细记录模板
 
@@ -603,6 +604,26 @@
   - 临时副本、测试文件与日志已清理；`git -c core.whitespace=cr-at-eol diff --check` 退出码 0；本轮新增修改为 `src/kernel/fs/buf.c`（未暂存）与本台账追加内容，保留上一轮暂存的 bitmap 修改。
 - **未覆盖/剩余风险**：跨进程测试仅覆盖两个进程竞争同一 block，未压力测试多进程等待者或进程持有多个不同 buffer 时的锁顺序死锁（属于既有非递归睡眠锁语义，本轮只解决同进程对同一 buffer 的自死锁）；未测试进程异常退出而未归还 buffer 的场景；未在 QEMU/GCC 11.4 以外环境验证。
 - **关联**：本记录 `AI-20261222-08`；相关记录 `AI-20261222-07`、`AI-20261222-06`；分支 `lab-7`；基准提交 `434d5f7`；文件 `src/kernel/fs/buf.c`、`docs/ai-usage.md`；本轮尚未创建提交。
+
+### AI-20261222-09 · 2026-12-22 · 最小修复教师 mkfs 的 block_read 误用 write
+
+- **版本与范围**：`lab-7` 分支，基准提交 `feef6b0`（包含 `434d5f7` 的 `off_t` 偏移修复与后续 bitmap/buffer 修复）；仅修改教师提供的辅助工具 `src/mkfs/mkfs.c` 中 `block_read` 的读取调用并追加本台账。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求对 `src/mkfs/mkfs.c` 的 `block_read` 做最小化错误修复：保留此前所有修改（尤其 `434d5f7` 的 `off_t` 文件偏移计算），将 `block_read` 中 `if(write(disk_fd, buf, BLOCK_SIZE) != BLOCK_SIZE)` 精确改为 `read`，不得误改 `block_write` 中正确的 `write`，不得改变 `block_write`、`off_t` 修复、超级块/磁盘布局/`mkfs.h` 常量、内核、VirtIO 驱动、Makefile、官方测试或引入无关格式变化；更新 `docs/ai-usage.md`，不执行 `git add`/`git commit`/`git push`。
+- **人工判断与依据**：
+  - 该 `write` 误用是教师原始辅助程序中已存在的问题（`AI-20261222-06` 已独立报告，`README.md` 未明确禁止修复 `mkfs`，`mkfs.c` 标记为 `NEW` 仅说明课程骨架无需修改）；当前 `mkfs` 的 `main` 只调用 `block_write` 生成镜像，尚未调用 `block_read`，故此前镜像生成不受影响，但保留 `block_read` 语义错误会导致后续任何调用反向覆盖磁盘。
+  - 修复严格限于语义修正：`block_write` 中正确的 `write(disk_fd, buf, BLOCK_SIZE)` 保持不变；`block_read` 保留 `off_t offset = (off_t)block_num * BLOCK_SIZE;`、`lseek` 偏移校验、`perror("read")`、退出逻辑和 CRLF 行尾，仅将调用函数由 `write` 改为 `read`。
+- **AI 成果**：
+  - `src/mkfs/mkfs.c` 第 57 行：`if(write(disk_fd, buf, BLOCK_SIZE) != BLOCK_SIZE) {` 改为 `if(read(disk_fd, buf, BLOCK_SIZE) != BLOCK_SIZE) {`，实际 diff 仅 1 行新增、1 行删除。
+  - `docs/ai-usage.md`：追加本记录与汇总表行。
+- **人工处置**：已按单行最小修改实施并完成验证，等待人工审查；未修改 `block_write`、`off_t`/`lseek` 修复、超级块、磁盘布局、`mkfs.h`、内核、VirtIO 驱动、Makefile、官方测试、默认配置或无关格式；未执行 `git add`、`git commit`、`git push`。
+- **验证**：
+  - 临时主机测试（包含修复后 `mkfs.c`，`gcc -Werror -Wall`）：创建含高块 1048576 与低块 2 的临时稀疏镜像，分别在磁盘写入 `0xA5`/`0xB6`，调用 `block_read(1048576, buf)` 与 `block_read(2, buf)` 后调用者缓冲内容正确变为磁盘模式，磁盘对应块保持原内容未被覆盖；再调用 `block_write(3, buf)` 验证 block 3 写入 `0xC7` 正常；输出 `host_block_read_test: PASS`。
+  - 以 Makefile 相同方式编译 `gcc -Werror -Wall -I.` 通过；运行 `mkfs` 主流程生成 fresh 临时镜像，逻辑大小 `5,373,079,552` 字节、`st_blocks=10,494,304`，超级块读取 `magic=0x12341234`、`block_size=4096`、`total_blocks=1311787`、`total_inodes=65536`，确认主流程未受影响。
+  - `git diff -- src/mkfs/mkfs.c` 仅包含 `block_read` 的 `write`→`read` 一行差异；`git -c core.whitespace=cr-at-eol diff --check` 退出码 0；临时测试镜像与工具已清理，正式仓库未加入临时测试文件。
+  - 本轮未重新运行 QEMU 官方测试（仅修改未被主流程调用的辅助函数，未改内核、测试入口或默认配置）。
+- **未覆盖/剩余风险**：`block_read` 的短读/中断重试策略仍保持教师原有单次 `read` 检查，未引入循环读取（超出单行最小修复范围）；`mkfs` 主流程及官方测试目前未调用 `block_read`，后续如有调用需关注错误路径的 `perror("lsek")` 原拼写保留。未测试 32 位主机 ABI。
+- **关联**：本记录 `AI-20261222-09`；相关记录 `AI-20261222-06`（报告该问题、保留未修）、`AI-20261222-07`、`AI-20261222-08`；分支 `lab-7`；基准提交 `feef6b0`；文件 `src/mkfs/mkfs.c`、`docs/ai-usage.md`；本轮尚未创建提交。
 
 ### 记录 N：<任务名称>
 

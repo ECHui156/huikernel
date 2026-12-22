@@ -54,7 +54,7 @@ void block_read(unsigned int block_num, void *buf)
         perror("lsek");
         exit(1);
     }
-    if(write(disk_fd, buf, BLOCK_SIZE) != BLOCK_SIZE) {
+    if(read(disk_fd, buf, BLOCK_SIZE) != BLOCK_SIZE) {
         perror("read");
         exit(1);
     }
