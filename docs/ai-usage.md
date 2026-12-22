@@ -53,6 +53,7 @@
 | 2026-12-22 | 修复教师 mkfs 辅助程序 `block_read` 误用 `write` 的最小语义错误 | `src/mkfs/mkfs.c`、`docs/ai-usage.md` | 在保留 434d5f7 的 `off_t` 偏移修复前提下，仅将 `block_read` 中误用的 `write(disk_fd, buf, BLOCK_SIZE)` 改为 `read(disk_fd, buf, BLOCK_SIZE)`；不改变 `block_write`、布局/常量/内核/驱动/Makefile/测试；更新台账且不执行 git 操作 | 确认问题来自教师原始辅助程序且主流程未调用 `block_read`；仅修改 `src/mkfs/mkfs.c` 第 57 行一个调用，保留 `off_t offset` 与 `lseek` 校验及其余逻辑 | 已按单行最小修改并验证，等待人工审查；未修改 `block_write`、`off_t` 修复、超级块、磁盘布局、`mkfs.h`、内核、VirtIO、Makefile、官方测试或格式；未执行 git add/commit/push | `gcc -Werror -Wall -I.` 编译通过；临时主机测试 `host_block_read_test: PASS`（block_read block 1048576/2 正确读入调用者缓冲且磁盘不变，block_write block 3 仍正常）；mkfs 主流程 fresh 镜像逻辑大小 `5373079552` 字节、超级块 `magic=0x12341234/block_size=4096/total_blocks=1311787` 正常；临时文件已清理 |
 | 2026-12-22 | 整理 Lab7 实验报告、正式提交材料、自主测试与真实截图 | `docs/lab-7.md`、`docs/lab-7需提交文件/`、`docs/ai-usage.md` | 依据 Lab6 组织方式、Lab7 README/前置Spec/源码/真实 Git 历史，创建实验报告、提交模板、prompts、reflection、自主测试源码与说明、前置Spec副本及官方/自主测试截图；在独立临时副本用最终提交 ceb3248 运行官方测试 1/3/2 与自主测试并更新台账；不执行 git 操作 | 创建 `docs/lab-7.md`（13 章覆盖目标、环境、原理、磁盘/mkfs、VirtIO、buffer/LRU、bitmap、11 系统调用、5 项问题修复、官方/自主测试与总结）；建立 `docs/lab-7需提交文件/` 与 `tests/`，编写 prompts/reflection/self-test/Spec提交模板，原样复制前置Spec；将真实 QEMU 日志按 Lab5/Lab6 终端面板风格渲染为 5 张 PNG | 已完成文档、测试与截图并等待人工审查；未修改 `src/`、`Makefile`、`common.mk`、`kernel.ld`、`README.md`、根目录 `前置Spec.md`/`Spec提交模板.md`、Lab1–6 文档/材料或默认 `N_BUFFER`/`initcode.c`；模板组员信息按实际单人完成填写为惠子谋（D1、D2、D3，全部实现/审查/测试）；未执行 git add/commit/push | 临时副本 clean build 通过；测试 1 输出完整布局与 `hello, world!`，测试 2 bitmap 输出正常，测试 3 `state-1`～`state-6` 与 `ABCDEFGH` 正常，自主测试输出 `self-test fails: 0`/`self-test: ALL PASS`；每次 fresh 镜像逻辑大小 `5373079552` 字节；`cmp` 确认前置Spec副本与根目录一致；5 张 PNG 存在且为真实输出渲染；报告图片链接均有效 |
 | 2026-12-22 | 合并教师 Lab8 骨架：分类恢复本地 Lab1–7 实现并精确合入 Lab8 增量 | `README.md`、`前置Spec.md`、`src/kernel/fs/{inode.c,dentry.c,method.h,type.h,fs.c}`、`src/kernel/lib/{method.h,utils.c}`、`src/mkfs/mkfs.{c,h}`、`docs/ai-usage.md` 等 | 以 Git 代码合并专家角色分析教师 `other/lab8` 相对 `other/lab7` 与本地 HEAD 的差异，先输出分析报告，将 48 个修改/新增路径按纯新增、类别 1/2/3 分类后执行恢复与合并，并记录台账 | 确认 Lab8 核心为 inode 数据组织/生命周期、dentry/路径和 mkfs 根目录初始化；保留新增 `inode.c`/`dentry.c`，恢复 30 个被旧 skeleton 覆盖的本地文件，合并 `fs/method.h`（本地 buffer/bitmap 声明 + 教师 inode/dentry 声明）、`lib/method.h`（本地 print_lock/unlock + 教师 strlen）、`mkfs.c`（教师新 Lab8 流程 + `off_t` 偏移修复），保留 13 个教师 Lab8 文档/类型/镜像/工具文件 | 已按分类完成恢复与合并，等待人工审查；未实现 Lab8 TODO、未提交历史、未修改最终代码语义；教师删除的旧参考图保留本地；类别 2 合并结果位于工作区 | 类别 1 的 30 个文件与 HEAD 哈希一致；类别 3 的 13 个文件及新增 `inode.c`/`dentry.c` 与 `other/lab8` 哈希一致；合并后 `mkfs.c` 以 `gcc -Werror -Wall` 编译并生成 `5373079552` 字节镜像及正确超级块；保留的 `fs.c`/`buf.c`/`bitmap.c`/`utils.c` 目标编译通过；完整临时构建按预期因 Lab8 TODO 空函数 `-Werror=return-type` 失败 |
+| 2026-12-22 | 审查 Lab8 `前置Spec.md` D1–D3 六处学生填写 | `前置Spec.md`、`docs/ai-usage.md` | 检查用户已填写的 Lab8 `前置Spec.md` D1–D3 六个学生填写区域是否准确；随后按用户指令提交暂存内容 | 对照 README、`type.h`、`inode.c`、`dentry.c`、`mkfs.c`、`bitmap.c` 逐项核验：D1 逻辑块 0–9/10–2057/2058 起及 0/1/2 个索引块准确；D2 引用/睡眠锁、`valid_info` 延迟加载、`ref`/`nlink` 删除条件与删除释放准确；D3 目录类型检查、逐层查找与返回引用准确；建议补充读取 EOF 截断、明确 `inode_create` 初始有效状态、强化父目录类型检查及验证可观测项 | 仅静态审查并提出可选补强建议，未修改 `前置Spec.md`；用户保留已填写内容，随后指示提交暂存区变更（含用户暂存的 `.gdbinit` 删除） | `git diff --cached -- 前置Spec.md` 仅含六处学生填写，`git diff --cached --check` 无输出；未运行构建或测试 |
 
 ## 4. 单次协作详细记录模板
 
@@ -683,6 +684,23 @@
   - `git diff --check`（CRLF 感知）退出码 0；未修改 `other` 远端、未重写历史。
 - **未覆盖/剩余风险**：Lab8 功能尚未实现（inode/dentry TODO 与 `fs.c` 中 inode 初始化/四组测试待后续阶段），因此当前内核默认构建会被 TODO 骨架的 `-Werror` 阻塞；教师新 `mkfs` 的新布局逻辑未在本轮运行内核侧 Lab8 测试；类别 2 工作区合并结果尚未提交；备份补丁保留在 `/tmp/huikernel-lab8-teacher-staged-20261222.patch` 供必要时恢复教师原始拉取内容。
 - **关联**：本记录 `AI-20261222-11`；相关记录 `AI-20261222-10`、`AI-20261222-09`、`AI-20261222-08`、`AI-20261222-07`、`AI-20261222-06`、`AI-20261222-05`、`AI-20261222-04`、`AI-20261222-03`、`AI-20261222-02`、`AI-20261222-01`、`AI-20261221-08`；分支 `lab-8`；起点提交 `616142e`；文件 `src/kernel/fs/method.h`、`src/kernel/lib/method.h`、`src/mkfs/mkfs.c`、`docs/ai-usage.md` 及分类恢复/保留路径；本轮尚未创建提交。
+
+### AI-20261222-12 · 2026-12-22 · 审查 Lab8 前置 Spec D1–D3 学生填写
+
+- **版本与范围**：`lab-8` 分支，起点提交 `3e24ea5`；仅静态审查用户已填写的 `前置Spec.md` D1–D3 六处“学生填写”区域，不修改 `前置Spec.md` 或任何源码；随后按用户指令提交暂存内容。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求“检查我填写的前置 Spec D1–D3 六处学生填写区域是否准确”。对照 `README.md`、`前置Spec.md` 自身框架事实、`src/kernel/fs/type.h`、`inode.c`、`dentry.c`、`mkfs.c`、`bitmap.c`、`method.h` 进行静态核对。
+- **人工判断与依据**：
+  - D1 索引范围由 `type.h` 的 `INODE_INDEX_1=10`、`INODE_INDEX_2=12`、`INODE_INDEX_3=13` 与每索引块 1024 个 `uint32` 推得：逻辑块 0–9 直接、10–2057 一级间接、2058 起二级间接；索引块与数据块均由 data bitmap 管理。
+  - D2 依 `type.h` 字段锁注释及函数注释核对：`ref` 受 `lk_inode_cache` 保护，`disk_info`/`valid_info`/`inode_num` 受 `slk` 保护；`inode_get/create` 返回持引用未加锁对象，缓存未命中置 `valid_info=false` 并在 `inode_lock` 懒加载，最后引用且 `nlink==0` 才删除。
+  - D3 依 `dentry.c` 的 `get_element`、`__path_to_inode` 注释与 README 的绝对路径说明核对：逐层确认目录、`dentry_search` 返回 inode 号，父目录接口返回父目录并将末级名写入 `name`，两者成功均返回持引用未加锁对象。
+- **AI 成果**：
+  - 结论：六处填写整体准确，未发现与 README、头文件或源码骨架冲突的硬性事实错误。
+  - 可选补强建议：D1 补充读取 EOF 时 `offset >= size` 返回 0、否则返回 `MIN(len, size-offset)`，并明确 `offset <= size` 仅针对无空洞数据 inode 写入；D2 明确 `inode_create` 初始化写盘后的 `ref`/`valid_info` 状态，并强调 `inode_put` 不持有 `lk_inode_cache` 时获取 `slk`；D3 明确 `path_to_parent_inode` 不要求末级子项存在但仍须确认父目录类型，以及失败后的引用/锁可观测检查。
+  - 未修改 `前置Spec.md`、源码、测试、构建配置或暂存区内容。
+- **人工处置**：用户保留自行填写的六处内容，未采纳修改建议；随后用户要求“进行git commit”，提交暂存区中的 `前置Spec.md` 修改、用户此前暂存的 `.gdbinit` 删除以及本台账记录。AI 仅执行暂存与提交操作。
+- **验证**：静态对照上述文档与源码；`git diff --cached -- 前置Spec.md` 确认仅修改 D1–D3 六处填写区域；`git diff --cached --check` 与 `git diff --check` 无输出；本轮未运行构建或测试。
+- **关联**：本记录 `AI-20261222-12`；相关记录 `AI-20261222-11`、`AI-20261222-10`；分支 `lab-8`；起点提交 `3e24ea5`；文件 `前置Spec.md`、`docs/ai-usage.md`，及用户暂存的 `.gdbinit` 删除；提交后以 `git log` 为准。
 
 ### 记录 N：<任务名称>
 
