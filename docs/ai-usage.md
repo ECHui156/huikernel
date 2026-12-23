@@ -1320,6 +1320,23 @@
   - 未核实事项：ChatGPT 对话端的具体模型/版本与 Lab9 是否另有未归档交互无法从仓库记录核实；Mermaid 语法未用外部渲染器实际渲染；本报告不声称验证了未覆盖的并发/故障注入场景，相关局限已在第 17 节说明。
 - **关联**：本记录 `AI-20261223-21`；相关记录 `AI-20261223-08`～`AI-20261223-20`；分支 `lab-9`；功能基线 `32bdf52`、留证提交 `b0d169e`；文件 `docs/lab-9.md`、`docs/ai-usage.md`；本轮尚未创建提交。
 
+### AI-20261223-22 · 2026-12-23 · 整理 Lab9 正式 Spec 提交材料
+
+- **版本与范围**：`lab-9` 分支，当前最新提交 `40dff14`（功能基线 `32bdf52`、留证 `b0d169e`）；本轮在 `docs/lab-9需提交文件/` 新增长期提交文档 `Spec提交模板.md`、`前置Spec.md`（根目录副本）、`prompts.md`、`reflection.md`，保留既有 `tests/` 下五张 PNG 与 `self-test.md`，并追加本记录；未修改根目录 `Spec提交模板.md`/`前置Spec.md`、内核源码、官方测试、Makefile、日志、截图或 `docs/lab-9.md`，未提交或推送。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求严格依据教师根目录 `Spec提交模板.md` 与 `前置Spec.md`、沿用 `docs/lab-8需提交文件/` 组织方式完成 Lab9 正式 Spec 提交材料：目录含模板、前置Spec 副本、prompts、reflection、tests 下四张官方截图与 self-test 文档/截图；复制前置Spec并 `cmp` 验证、不事后改写学生决策；按实际单人情况填写模板与六阶段进度、不虚构第二组员；prompts 整理约 6 次代表性协作并区分 ChatGPT 与 Claude Code/DeepSeek；reflection 以 `8ffe6ac`→`32bdf52` 进程 fd 表耗尽 `sys_open` 创建副作用为主题写约 800～1500 字；检查 10 个正式文件一致性、占位符、Lab8 文案、图片/日志/源码一致；追加台账，不提交推送。
+- **AI 成果**：
+  - `docs/lab-9需提交文件/前置Spec.md`：从根目录逐字节复制（18114 字节），`cmp 前置Spec.md docs/lab-9需提交文件/前置Spec.md` 返回 0；保留教师问题、章节、约束与用户填写的 D1～D3 六处内容，未改写任何学生决策。核对最终实现：D1 资源生命周期与共享 offset 锁协议一致（仅补充 CREATE 失败持久化副作用的失败原子性细化）；D2 文件 link/unlink 语义一致（最终实现另按教师参考维护目录父子 nlink，原 D2 未规定属实现补充）；D3 提交式替换一致（额外补充入口页 `V/U/X` 检查）。相关细化在 `reflection.md` 末尾如实说明。
+  - `docs/lab-9需提交文件/Spec提交模板.md`：按教师模板保留结构并补全；明确本组实际由惠子谋一人完成，组员表填写惠子谋负责 D1/D2/D3 及全部需求提出、方案确认、AI 协作审查与测试验证，未虚构第二位成员/学号/分工；8 项必交文件全部核实存在后勾选 `[x]`；六项进度表逐行写明完成状态、主要实现、实际测试证据（提交/日志/记录编号）与课程范围内的实现局限（单块目录最多 64 项、`N_FILE`/`N_OPEN_FILE_PER_PROC` 边界测试范围、teacher helper panic/assert 语义、单线程进程、简化 POSIX 语义等），未把课程外扩展列为未完成任务。
+  - `docs/lab-9需提交文件/prompts.md`：整理 7 节代表性协作摘要（1 骨架合并/前序接口保留及 D1～D3；2 路径/目录/硬链接与已删除 cwd 修复；3 文件对象/共享 offset/fork 继承/回收锁顺序；4 目录读取偏移与全局 file_table 耗尽修复；5 ELF/exec 及用户地址权限检查；6 全部系统调用联调、父目录 nlink 与进程 fd 耗尽修复；7 官方测试留证/自主测试/报告与提交材料）。每节包含协作目标、工具及可核实模型（Claude Code；DeepSeek-V4.1-Flash）、上下文、关键提示摘要、AI 实现与实际修改、对应 Spec 决策、审查问题、采纳调整、验证方法真实结果、提交 SHA 与 AI 记录编号；明确所有内容为摘要而非逐字对话。工具披露区分：项目既有 Lab8 材料曾披露 ChatGPT 对话端用于设计建议/源码审查/问题定位/修复方案辅助，但具体模型/版本与逐条对话未归档；Lab9 台账（`AI-20261223-08`～`22`）均记录 Claude Code/DeepSeek 实际执行编码与测试，不编造 ChatGPT 在 Lab9 的具体产出。
+  - `docs/lab-9需提交文件/reflection.md`：围绕进程 fd 表耗尽时 `sys_open` 返回失败仍创建 `/fd_full_test` 的真实问题撰写 10 节反思（1476 个中文字符，符合约 800～1500 字建议），以 `8ffe6ac` 与 `32bdf52` 的实际源码差异为依据，给出旧 `sys_open` 顺序、`file_close`/`inode_put` 不能在 `nlink=1` 时撤销目录项的原因、全局 `N_FILE=128` 与进程 `N_OPEN_FILE_PER_PROC=10` 两层表区别、`find_free_fd`+`alloc_fd`+`sys_open` 预检查及保留二次回滚的修复；判断以 AI 实现质量问题为主，同时说明原 D1 对失败原子性描述不够具体，未歪曲原 Spec；引用自主测试 15 条 PASS/`FD_FULL_TEST_PASS` 真实日志，明确未伪造修复前运行日志且用户态测试不直接测量 `file.ref`。
+- **人工处置**：仅新增四个正式提交文档并追加本台账；已存在的 `tests/official-test-1..4.png`、`self-test.md`/`self-test.png` 保持原样；未修改根目录教师模板、前置 Spec、源码、测试或构建配置；未提交或推送。
+- **验证**：
+  - 文件完整性与目录结构：`docs/lab-9需提交文件/` 含 `Spec提交模板.md`（6421 字节）、`前置Spec.md`（18114 字节）、`prompts.md`（23396 字节）、`reflection.md`（7332 字节）；`tests/` 含四张官方 PNG 与 `self-test.md`/`self-test.png`，共 10 个正式提交文件全部存在且非空；`cmp` 根目录与副本前置Spec 返回 0；五张 PNG 经 Pillow `verify()` 重新检查均为有效 RGB（752×710、836×806、795×1094、815×950、752×1046），本轮未重新生成、未改教师参考图。
+  - 一致性与占位符检查：`Spec提交模板.md` 无 `[ ]`、无“在此填写”“未开始 / 进行中 / 完成”等未填占位符，无第二位虚构成员；`prompts.md`/`reflection.md` 无占位符，`prompts.md` 中引用的 `AI-20261223-08`～`22` 编号与本台账一致，提到的 12 个提交 `a8ca084`…`40dff14` 均经 `git cat-file -e` 确认存在；`reflection.md` 中 `8ffe6ac`/`32bdf52` 代码差异与 `docs/lab-9.md`、`docs/lab-9-test-logs/self-test.log` 及自主测试 15 条 PASS 数值一致；检查无残留 Lab8 模板或错误实验编号（仅保留必要的“Lab8 四组回归/既有 Lab8 ChatGPT 披露”上下文）；`git diff --quiet -- Spec提交模板.md 前置Spec.md src Makefile docs/lab-9.md docs/lab-9-test-logs docs/lab-9需提交文件/tests` 返回 0；`git diff --check -- docs/lab-9需提交文件 docs/ai-usage.md` 返回 0。
+  - 待人工核实：学号等个人信息未在仓库记录中提供，未擅自填写；ChatGPT 对话端的具体模型/版本与 Lab9 逐条交互未归档（已在 prompts/reflection 边界说明）；其余课程范围限制已在模板进度表及报告中如实记录。
+- **关联**：本记录 `AI-20261223-22`；相关记录 `AI-20261223-08`～`AI-20261223-21`；分支 `lab-9`；功能基线 `32bdf52`、当前提交 `40dff14`；文件 `docs/lab-9需提交文件/{Spec提交模板.md,前置Spec.md,prompts.md,reflection.md}`、`docs/ai-usage.md`；本轮尚未创建提交。
+
 ### 记录 N：<任务名称>
 
 - **日期**：
