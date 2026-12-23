@@ -1301,6 +1301,25 @@
   - 说明：测试程序未直接读取内核 `file.ref`/`inode.ref`/`nlink` 内部字段；`sys_dup` 失败引用回滚通过源码静态分析（`file_dup` 后 `alloc_fd` 失败调用 `file_close`）与连续 16 次失败后已有 fd 仍可用、清理后恢复等黑盒行为共同说明；未在本测试中并发/跨进程耗尽全局 `N_FILE=128` 的 `file_table`。
 - **关联**：本记录 `AI-20261223-20`；相关记录 `AI-20261223-19`、`AI-20261223-18`、`AI-20261223-17`；分支 `lab-9`；基线提交 `32bdf52`；文件 `docs/lab-9-test-logs/self-test.log`、`docs/lab-9需提交文件/tests/self-test.md`、`docs/lab-9需提交文件/tests/self-test.png`、`docs/ai-usage.md`；临时副本文件 `src/user/test_fd_full.c` 未进入正式仓库；本轮尚未创建提交。
 
+### AI-20261223-21 · 2026-12-23 · 撰写 Lab9 完整实验报告 docs/lab-9.md
+
+- **版本与范围**：`lab-9` 分支，功能基线提交 `32bdf52`、留证提交 `b0d169e`；本轮新增 `docs/lab-9.md` 并追加本记录；未修改 `src/`、`Makefile`、教师官方测试、用户库、`前置Spec.md` 或既有 Lab7/Lab8 材料，未编写其他提交材料或总实验报告以外的文档，未提交或推送。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求基于当前 Lab-9 真实源码、四项官方测试与自主测试日志/截图、Git 开发历史及全部 Lab9 AI 协作记录，参考 `docs/lab-8.md` 结构撰写完整、准确、有技术深度的实验报告 `docs/lab-9.md`（建议正文约 8000～12000 字，代码/表格/日志不计，允许按实际内容灵活调整）；报告须覆盖 18 个指定章节，所有函数名/字段/宏与源码一致，引用实际环境版本、提交和测试数据，区分教师框架/前序实现/本次新增，问题章节须区分实际运行发现、静态审查发现和预防性完善，嵌入五张测试图片相对路径，明确 ChatGPT 与 Claude Code/DeepSeek 工具模型分工及未归档边界；完成后自检并按 CLAUDE.md 追加台账，不修改源码/测试/构建文件，不提交推送。
+- **AI 成果**：
+  - 阅读并核对：`CLAUDE.md`、`README.md`、`前置Spec.md`（D1～D3 最终填写）、`Spec提交模板.md`/`Spec-Coding说明.md`、`docs/lab-8.md`/`lab-7.md`/`lab-6.md` 结构与 AI 披露方式；实际命令获取环境 `Ubuntu 22.04.5 LTS`、Linux `6.8.0-149-generic`、`gcc 11.4.0`、`riscv64-linux-gnu-gcc 11.4.0`、`qemu-system-riscv64 5.1.0`、`common.mk` 编译参数和 `Makefile` 双核/内存/镜像配置。
+  - 源码证据：逐项核对 `fs/dentry.c`、`fs/device.c`、`fs/fs.c`、`fs/type.h`、`proc/proc.c`、`proc/exec.c`、`proc/type.h`、`syscall/{syscall,sysfunc,type}.c/h`、`mem/{pmem,uvm}.c`、`lib/{console,uart,print}.c`、`trap/trap_user.c`、`loader/{kernel,user}.ld`、`mkfs/mkfs.c`、`Makefile` 及 `src/user/*` 测试/接口；核对 `file_t` 字段 `writbale`、`INODE_TYPE_DIVICE`、容量宏 `N_FILE=128`/`N_OPEN_FILE_PER_PROC=10`/`N_DEVICE=16`/`ELF_MAXARGS=32`、目录父 nlink 约定、`pmem_stat`、`user_range_accessible`、`find_free_fd`、`proc_exec` 提交点与 `proc_wait` 锁外回收等实现细节。
+  - Git 与测试证据：核验 `a8ca084`、`aebafe3`、`e6b5a56`、`2247c04`、`c87e72c`、`7d9b052`、`962e73a`、`35612e3`、`8ffe6ac`、`32bdf52`、`b0d169e` 的 `git show` 统计；读取五项真实日志 `docs/lab-9-test-logs/test-1..4.log`、`self-test.log` 和 `self-test.md`，并核对 `picture/test-2.png` 参考差异与修复后 `nlink=2`。
+  - 生成 `docs/lab-9.md`（`879` 行、`63,745` 字符，CJK 字符约 `17,495`，含代码片段、表格和日志摘录；Markdown 及表格不计入正文要求，按 18 节实际内容展开），结构覆盖：1 实验目标、2 实验环境、3 实验内容与代码变更（文件职责分类、阶段 0～4、Git 提交表、D1～D3 概览）、4 原理与总体架构（模块关系 Mermaid 图与读写调用链）、5 内存与控制台适配、6 目录项与路径管理、7 文件创建/链接/回收与目录 nlink 约定、8 文件对象与文件操作（fd/file.ref/inode.ref/nlink 表、`open→dup→fork→子回收→父关闭` 的 `file.ref` 1→2→4→2→0 表）、9 设备管理、10 进程资源生命周期与锁约束、11 ELF/exec 提交式替换（成功/失败分支 Mermaid 图、trapframe 归属与 syscall 刷新）、12 22 个系统调用与用户检查/执行流程、13 构建与 mkfs/`initcode.h`、14 八个真实问题（每项表现/原因/修复/验证及发现性质）、15 四项官方测试（含 12390 字节构成、最后 50 字节、cwd/硬链接、设备交互与实际图片）、16 自主测试 15 PASS 与实际输出/截图、17 总结与局限、18 AI 工具模型/分阶段记录表/不足与修复闭环/披露边界。
+  - 报告明确区分教师 Lab9 类型与骨架、Lab7/Lab8 已有实现和本组 Lab9 新增；问题 14.7 明确为官方 test_2 实际输出与参考图比对发现，14.5/14.6 标为阶段 3 通过后的预防性健壮性完善，其余按源码复查/静态审查+定向测试描述，未把所有问题虚构为运行官方测试失败发现；18.1 说明 Lab9 可核实记录均为 Claude Code/DeepSeek-V4.1-Flash，ChatGPT 对话端仅在既有 Lab8 材料中披露，其具体模型与 Lab9 逐条交互未归档，不作额外推断。
+- **人工处置**：本轮仅生成报告和追加本记录；未修改正式内核源码、测试、Makefile、`前置Spec.md` 或其他已有报告/证据；未执行构建、QEMU 测试或 git 提交/推送（报告数据均来自既有真实记录与源码核对）。
+- **验证**：
+  - 结构自检：18 个 `## 1.`～`## 18.` 标题齐全；五张图片相对链接经 `os.path.exists` 核对全部存在；代码围栏总数 30（偶数闭合）；两个 Mermaid 代码块（模块关系、`proc_exec` 成功/失败分支）括号与引号配平并人工检查标签引号及流程语义；本机无 Mermaid CLI/解析器，仅做结构检查与人工语法核对。
+  - 事实核对：报告中的宏/字段/函数名与当前 `src/` 一致；提交 SHA 均经 `git show` 核对存在及改动概览；测试数值与 `docs/lab-9-test-logs/*.log`、`self-test.md` 逐项核对（12390 字节分段和 `230+2160+10000`、LSEEK_SUB 50 后偏移 12340、最后 50 字节两条记录、`hello world!` 12 字节、inode 15/nlink 2、`909/31333` 页、15 条 PASS 等）；图片链接未使用教师参考图，均为本组真实日志渲染截图。
+  - 状态检查：`docs/lab-9.md` 为新增未跟踪文件，`docs/ai-usage.md` 追加本记录；正式源码、官方测试、Makefile、前置Spec 无差异；未重新运行测试（报告自检与既有日志一致即可），未执行 commit/push。
+  - 未核实事项：ChatGPT 对话端的具体模型/版本与 Lab9 是否另有未归档交互无法从仓库记录核实；Mermaid 语法未用外部渲染器实际渲染；本报告不声称验证了未覆盖的并发/故障注入场景，相关局限已在第 17 节说明。
+- **关联**：本记录 `AI-20261223-21`；相关记录 `AI-20261223-08`～`AI-20261223-20`；分支 `lab-9`；功能基线 `32bdf52`、留证提交 `b0d169e`；文件 `docs/lab-9.md`、`docs/ai-usage.md`；本轮尚未创建提交。
+
 ### 记录 N：<任务名称>
 
 - **日期**：
