@@ -1,7 +1,7 @@
 # Lab9 AI 协作摘要（prompts.md）
 
 - **使用工具与实际模型**：Claude Code（客户端）；实际模型为 **DeepSeek-V4.1-Flash**。以下各节执行的代码实现、编译检查、临时 QEMU 测试和文档整理均对应 `docs/ai-usage.md` 中可核实的 Claude Code/DeepSeek 记录。
-- **关于 ChatGPT 对话端的区分**：项目既有 Lab8 报告与提交材料中披露曾使用 ChatGPT 的对话端辅助进行设计建议、源码审查、问题定位和修复方案讨论；该对话端的具体模型、版本与逐条交互未在仓库中单独归档。`docs/ai-usage.md` 的 Lab9 记录（`AI-20261223-08`～`AI-20261223-21`）均记录 Claude Code/DeepSeek 的实际执行工作，没有单独标记 ChatGPT 的分析、提示词或代码审查条目。因此本文件将 ChatGPT 仅作为项目既有披露的辅助类别说明，不为 Lab9 各次代码修改编造 ChatGPT 的具体产出或逐字提示词；实际编码、测试与文档变更以 Claude Code/DeepSeek 台账为准。
+- **关于 ChatGPT 对话端的区分**：项目既有 Lab8 报告与提交材料中披露曾使用 ChatGPT 的对话端辅助进行设计建议、源码审查、问题定位和修复方案讨论；该对话端的具体模型、版本与逐条交互未在仓库中单独归档。`docs/ai-usage.md` 的 Lab9 记录（`AI-20261223-08`～`AI-20261223-23`）均记录 Claude Code/DeepSeek 的实际执行工作，没有单独标记 ChatGPT 的分析、提示词或代码审查条目。因此本文件将 ChatGPT 仅作为项目既有披露的辅助类别说明，不为 Lab9 各次代码修改编造 ChatGPT 的具体产出或逐字提示词；实际编码、测试与文档变更以 Claude Code/DeepSeek 台账为准。
 - **摘要说明**：以下均为对实际协作任务的摘要，不是完整聊天记录，也不把教师提供的 README、类型定义、骨架函数和官方测试计为 AI 或本组原创实现。原文提示与可见答复摘录保存在 `docs/ai-usage.md` 对应记录中。
 
 ## 1. Lab9 骨架合并、前序接口保留及 D1～D3 设计
@@ -85,11 +85,11 @@
 ## 7. 官方测试留证、正式自主测试与报告/提交材料整理
 
 - **协作目标**：基于功能基线 `32bdf52` 重新运行四项官方测试并保存纯串口日志与截图；设计并运行正式自主测试；撰写完整实验报告与 Spec 提交材料。
-- **使用工具及模型**：Claude Code；DeepSeek-V4.1-Flash（`AI-20261223-19`、`AI-20261223-20`、`AI-20261223-21`、`AI-20261223-22`）。
+- **使用工具及模型**：Claude Code；DeepSeek-V4.1-Flash（`AI-20261223-19`、`AI-20261223-20`、`AI-20261223-21`、`AI-20261223-22`、`AI-20261223-23`）。
 - **提供的上下文**：`docs/lab-9-test-logs/`、`docs/lab-9需提交文件/tests/`、`docs/lab-9.md`、Lab7/Lab8 日志与截图生成方式、`Spec提交模板.md`、`前置Spec.md`、`docs/ai-usage.md`、Git 历史与最终源码。
 - **关键提示摘要（摘要）**：用户要求从当前正式代码建立独立临时副本，只改副本 `initcode.c` path/argv，默认双核与完整 `-Werror` 每次 `make clean/build/run` 逐项验证官方 `test_2→3→4→1`（`test_1` 输入 `ECNU9`，`test_4` 依次输入四个提示答案），保存真实日志并沿用 Lab8 终端样式渲染 PNG；自主测试主题为“进程文件描述符表耗尽时的失败回滚与资源复用”，新增临时用户程序 `test_fd_full.c`，验证 15 个检查点并保存 `self-test.log`/`self-test.png`/`self-test.md`；报告按 18 节撰写；最后按教师模板整理 `前置Spec.md` 副本、`Spec提交模板.md`、`prompts.md`、`reflection.md` 并逐项自检。
-- **AI 实际修改与产出**：生成/整理 `docs/lab-9-test-logs/test-1.log`～`test-4.log`、`self-test.log`，`docs/lab-9需提交文件/tests/official-test-1..4.png`、`self-test.png`、`self-test.md`；撰写 `docs/lab-9.md`；复制根目录 `前置Spec.md`（`cmp` 一致），补全提交目录 `Spec提交模板.md`、`prompts.md`、`reflection.md`；追加 `docs/ai-usage.md` 记录。测试均使用临时副本，正式源码/官方测试/Makefile 未改。
-- **对应 Spec 决策**：D1～D3 全部核对一致性；自主测试重点验证 D1 的 fd/file.ref/inode.ref/nlink 与失败回滚；提交模板按实际单人情况填写，不虚构第二位成员。
+- **AI 实际修改与产出**：生成/整理 `docs/lab-9-test-logs/test-1.log`～`test-4.log`、`self-test.log`，`docs/lab-9需提交文件/tests/official-test-1..4.png`、`self-test.png`、`self-test.md`；撰写 `docs/lab-9.md`；复制根目录 `前置Spec.md`（`cmp` 一致），补全提交目录 `Spec提交模板.md`、`prompts.md`、`reflection.md`；追加 `docs/ai-usage.md` 记录。最终纯文档修订修正物理内存历史归属、官方 `test_2` 与阶段 2 测试范围区分及自主测试结论边界，并同步检查相关文档。测试均使用临时副本，正式源码/官方测试/Makefile 未改。
+- **对应 Spec 决策**：D1～D3 全部核对一致性；自主测试围绕 D1 的 fd/file 引用关系与失败回滚做用户态黑盒验证，不直接读取内核引用计数；提交模板按实际单人情况填写，不虚构第二位成员。
 - **审查发现的问题与调整**：`picture/test-2.png` 的 root nlink 差异经修复后已与参考一致；自主测试 ELF 因调试段超过简化 `mkfs` 10 块上限，仅在临时副本 strip 临时测试 ELF 后由项目 mkfs 重建 fresh 镜像并如实记录；报告/提交材料中所有未归档的 ChatGPT 交互不作为可核实 Claude Code 记录，保留披露边界。
 - **验证方法与真实结果**：四项官方测试实际日志包含 `argc=4/argv`、root `nlink=2`/ABC 12390/末两条记录、`hello world!`/nlink2/删除前后目录、六设备/zero/null/四组 gpt0 回复，均打印 `test sucess` 且无 panic/assert/test fail；自主测试 `FD_FULL_TEST_PASS` 与日志一致；五张 PNG 经 Pillow 校验且人工查看完整；`前置Spec.md` 副本与根目录 `cmp` 一致；正式源码未修改。
-- **对应提交与记录编号**：留证提交 `b0d169e`、报告提交 `40dff14`；本轮 Spec 提交材料待提交；记录 `AI-20261223-19`、`AI-20261223-20`、`AI-20261223-21`、`AI-20261223-22`。
+- **对应提交与记录编号**：留证提交 `b0d169e`、报告提交 `40dff14`、提交材料提交 `ee00a63`；最终纯文档修订待提交；记录 `AI-20261223-19`、`AI-20261223-20`、`AI-20261223-21`、`AI-20261223-22`、`AI-20261223-23`。

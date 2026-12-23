@@ -1337,6 +1337,25 @@
   - 待人工核实：学号等个人信息未在仓库记录中提供，未擅自填写；ChatGPT 对话端的具体模型/版本与 Lab9 逐条交互未归档（已在 prompts/reflection 边界说明）；其余课程范围限制已在模板进度表及报告中如实记录。
 - **关联**：本记录 `AI-20261223-22`；相关记录 `AI-20261223-08`～`AI-20261223-21`；分支 `lab-9`；功能基线 `32bdf52`、当前提交 `40dff14`；文件 `docs/lab-9需提交文件/{Spec提交模板.md,前置Spec.md,prompts.md,reflection.md}`、`docs/ai-usage.md`；本轮尚未创建提交。
 
+### AI-20261223-23 · 2026-12-23 · Lab9 最终纯文档修订：历史归属、测试范围与自主测试结论收敛
+
+- **版本与范围**：`lab-9` 分支，当前最新提交 `ee00a63`；本轮仅修改 Lab-9 相关 Markdown：`docs/lab-9.md`、`docs/lab-9需提交文件/tests/self-test.md`，并同步 `docs/lab-9需提交文件/{prompts.md,reflection.md,Spec提交模板.md}` 的表述与记录编号，追加本台账记录；未修改内核源码、用户程序、构建系统、教师测试、日志、截图、测试数据或 `前置Spec.md`，未重新运行 QEMU，未提交或推送。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求“对 Lab-9 进行最后一次纯文档修订”，真实要求包括：一、结合源码及 Git 历史纠正 `docs/lab-9.md` 中物理内存管理历史，明确 `kern_region` 和 `user_region` 在 Lab2 已建立，Lab9 主要在已有机制上实现 `pmem_stat` 并分别持锁获取两个区域空闲物理页数量；二、准确区分官方 `test_2` 实际验证范围（dup 后描述符可用性、目录读取、跨块文件读写、`fstat`、`LSEEK_SUB` 回退读取等）与未直接验证的两个描述符交替读写共享偏移量及完整 seek 边界，将共享偏移量、seek 边界和 `file.ref` 1→2→4→2→0 归入实际执行过的阶段 2 内核测试，与正式自主测试区分；三、收敛 `self-test.md` 第 382 行附近及实验报告中的自主测试结论，改为实际可直接证明的描述符重新分配、临时路径不可访问、标准输入输出可用，并明确用户态黑盒测试无法直接证明内核引用计数、磁盘位图及所有内部资源无泄漏；四、检查叙述一致性、Markdown 格式、相对路径、图片引用、遗漏占位符，补充台账并检查 `git diff`；严格限制为只改 Lab-9 相关 Markdown、保留前置 Spec 原始决策、不改代码/测试/截图/日志、不重跑 QEMU、不执行 commit/push。
+- **AI 成果**：
+  - 历史依据核对：`docs/lab-2.md` 与 `git show 1aed52f:src/kernel/mem/pmem.c` 显示 Lab2 的 `pmem_init` 已划分并初始化 `kern_region`/`user_region`，各自拥有自旋锁、空闲链表和 `allocable` 计数；当前 `src/kernel/mem/pmem.c` 的 `pmem_stat` 为 Lab9 实现，分别加锁读取两个区域的 `allocable`。
+  - 测试依据核对：`src/user/test_2.c` 实际执行一次 root `open`、`dup` 后 `fstat`、关闭副本、创建 `/ABC.txt` 顺序写入 500 条记录、`fstat`、`LSEEK_SUB 50` 读取 50 字节以及同一 root fd 的 `get_dentries`；没有交替使用两个描述符验证共享偏移量联动，也没有覆盖 `lseek` SET/ADD/SUB 完整边界与越界夹取。阶段 2 测试范围依据 `AI-20261223-13`（`FILE_API_PASS`、`REF_SEQ 1 2 4 / 2 / 0`、`PROCESS_RECLAIM_PASS` 等）与 `AI-20261223-14`（`STAGE2_FIX_TEST_PASS` 的目录逻辑大小、`lseek` 边界、夹取、对齐与 dup 共享 offset）。
+  - `docs/lab-9.md`：第 5.1 节改为 Lab2 建立两个区域、Lab9 在该机制上实现 `pmem_stat`；第 8.3 节明确 `file.ref` 1→2→4→2→0 属于阶段 2 内核级测试（`AI-20261223-13` 的 `REF_SEQ` 输出，测试模拟子进程进入 ZOMBIE 后由 `proc_wait` 回收），不属于正式自主测试；第 15.2 节限定官方 `test_2` 的直接覆盖范围，并将共享 offset 与 `seek` 边界验证明确归入阶段 2 内核级测试；第 14.8、16.3 节把自主测试清理、无创建副作用等表述收敛为可观察行为加源码说明，明确不能直接证明内部引用计数、磁盘位图及所有内部资源无泄漏；第 3.3 节补列 `40dff14`、`ee00a63` 提交；第 18 节补齐 `AI-20261223-21`～`23` 表格行与记录范围，并修复原先未写完的 ChatGPT 披露句，与既有 Lab8 披露口径一致。
+  - `docs/lab-9需提交文件/tests/self-test.md`：第 13 节改为“可观察的资源清理与恢复”，仅陈述 `/fd_full_test` 路径不可访问、fd 槽可重新分配和 stdout/stderr 正常，并明确无法直接证明 `file.ref`/`inode.ref`/`nlink` 终值、磁盘 inode/data 位图或所有内部资源无泄漏；同步收敛 `dup` 失败回滚、`open` 无创建副作用、测试局限与测试结论的表述。
+  - 同步提交说明文档：`prompts.md` 更新记录范围为 `AI-20261223-08`～`23`、补入记录 23 与最终纯文档修订说明、将自主测试表述收敛为黑盒行为验证、更新提交状态为 `ee00a63` 且本轮待提交；`reflection.md` 收敛无创建副作用与清理结论边界；`Spec提交模板.md` 在文件对象局限中补充用户态测试不能直接证明磁盘位图与所有内部资源无泄漏。未改写 `前置Spec.md` 副本或原始 D1～D3。
+- **人工处置**：本轮按用户指出的三处问题与文档一致性要求实施最小范围修订，保留其原始 Spec 设计决策与既有测试证据；修改内容待用户审阅，未提交或推送。
+- **验证**：
+  - 范围核对：`git diff --name-only` 仅包含 `docs/lab-9.md`、`docs/lab-9需提交文件/{Spec提交模板.md,prompts.md,reflection.md}`、`docs/lab-9需提交文件/tests/self-test.md`，追加记录后为上述文件加 `docs/ai-usage.md`；`git diff --quiet -- src Makefile 前置Spec.md docs/lab-9需提交文件/前置Spec.md docs/lab-9-test-logs docs/lab-9需提交文件/tests/official-test-1.png docs/lab-9需提交文件/tests/official-test-2.png docs/lab-9需提交文件/tests/official-test-3.png docs/lab-9需提交文件/tests/official-test-4.png docs/lab-9需提交文件/tests/self-test.png` 返回 0。
+  - 一致性核对：报告与 `self-test.md` 对自主测试结论均限定为用户态可观察行为，并把内核引用计数、磁盘位图及所有内部资源无泄漏列为黑盒不能直接证明；`docs/lab-9.md` 不再将共享偏移量联动或完整 seek 边界归为官方 `test_2` 覆盖，相关验证明确归于 `AI-20261223-13`/`AI-20261223-14` 阶段 2 内核级测试；物理内存历史描述与 `docs/lab-2.md` 及 Lab2 提交 `1aed52f` 源码一致；目标旧表述（`Lab7 把可分配物理页…`、`以下为自主/阶段测试…`、`共享 file 的 offset 与 lseek 边界`、`均已正确释放`、未写完的 ChatGPT 句子）经检索已消除。
+  - Markdown 与引用检查：`docs/lab-9.md` 884 行、30 个代码围栏（偶数）、5 个图片相对链接均存在；`self-test.md` 394 行、8 个围栏（偶数）、1 个图片链接存在；`prompts.md` 95 行、`reflection.md` 64 行、`Spec提交模板.md` 33 行，围栏与相对链接检查无缺失；未发现未填写占位符（检索到的 `TODO` 仅用于描述历史骨架/阶段，`XXXXXX` 为 `mktemp` 命令模板）。
+  - Git 检查：`git diff --check` 返回 0；`git status --short` 仅显示上述 6 个 Lab-9 相关 Markdown 文件被修改，无新增未跟踪文件；本轮未运行构建或 QEMU（纯文档修订），未执行 `git commit`、`git push`。
+- **关联**：本记录 `AI-20261223-23`；相关记录 `AI-20261223-13`、`AI-20261223-14`、`AI-20261223-21`、`AI-20261223-22`；分支 `lab-9`；当前提交 `ee00a63`；文件 `docs/lab-9.md`、`docs/lab-9需提交文件/tests/self-test.md`、`docs/lab-9需提交文件/{prompts.md,reflection.md,Spec提交模板.md}`、`docs/ai-usage.md`；本轮尚未创建提交。
+
 ### 记录 N：<任务名称>
 
 - **日期**：

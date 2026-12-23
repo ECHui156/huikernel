@@ -86,6 +86,8 @@ Lab9 在已有的虚拟内存、进程调度与生命周期、磁盘块缓冲管
 | `8ffe6ac` | 阶段 4：补齐 10、11、14–22 共 11 个系统调用并注册全部分发表项，完成四项官方测试联调 |
 | `32bdf52` | 阶段 4 后针对性修复：目录创建/删除维护父目录 `nlink`；`find_free_fd` 预检查避免进程 fd 表耗尽时 `sys_open` 创建文件副作用 |
 | `b0d169e` | 保存四项官方测试日志、四张官方截图、自主测试日志/截图/`self-test.md` 及 AI 台账记录 |
+| `40dff14` | 添加完整实验报告 `docs/lab-9.md` 并追加 AI 台账记录 |
+| `ee00a63` | 整理正式 Spec 提交材料（模板、前置 Spec 副本、`prompts.md`、`reflection.md`）并追加 AI 台账记录 |
 
 ### 3.4 前置 Spec D1～D3 决策概览
 
@@ -159,7 +161,7 @@ inode_t.ref ── 内存缓存引用；inode_disk_t.nlink ── 磁盘目录�
 
 ### 5.1 `pmem_stat` 与物理页统计
 
-Lab7 把可分配物理页分成 `kern_region` 和 `user_region`，各自有独立自旋锁和空闲计数 `allocable`。Lab9 的 `pmem_stat` 直接统计两个区域的 `allocable` 页数而不是扫描链表或换算字节数：
+`kern_region` 和 `user_region` 已在 Lab2 的 `pmem_init` 中建立，各自有独立自旋锁和空闲计数 `allocable`。Lab9 在已有物理内存管理机制上实现 `pmem_stat`，直接统计两个区域的 `allocable` 页数而不是扫描链表或换算字节数：
 
 ```c
 void pmem_stat(uint32 *free_pages_in_kernel, uint32 *free_pages_in_user)
@@ -329,7 +331,7 @@ if (type == INODE_TYPE_DIR) {
 
 同一 file 被多个 fd 共享时，读写、`lseek`、`fstat` 都在同一 inode 睡眠锁内完成“读取 offset → 操作 → 按实际字节更新 offset”或读取快照，避免丢失更新；`lk_file_table` 不跨越睡眠锁等待或磁盘 I/O。独立 open 的 offset 隔离，`dup`/fork 共享 offset。
 
-以下为自主/阶段测试中的引用变化前提：父进程对一个普通文件执行一次独立 `open` 得到 fd3（`file.ref=1`），随后 `dup(fd3)` 得到 fd4（共享同一 file，`file.ref=2`，inode 引用未增加），再 `fork()` 产生一个子进程；子进程继承两个 fd，对每个有效 fd 调用 `file_dup`，`file.ref` 变为 4；假设父进程调用 `wait()` 回收该子进程，`proc_wait` 对子进程两个 fd 分别 `file_close`，`file.ref` 降为 2；父进程最后关闭 fd3、fd4，`file.ref` 依次降为 1、0，归零时清空 file 槽并 `inode_put`。前提是没有第三个进程/其他 fd 再引用同一 file，且每次关闭均通过正常 `sys_close`/`proc_wait` 路径释放：
+以下为阶段 2 内核级测试实际验证的 `file.ref` 变化序列（`AI-20261223-13`，日志输出 `REF_SEQ 1 2 4`、`REF_SEQ 2`、`REF_SEQ 0`），不属于正式自主测试：父进程对一个普通文件执行一次独立 `open` 得到 fd3（`file.ref=1`），随后 `dup(fd3)` 得到 fd4（共享同一 file，`file.ref=2`，inode 引用未增加），再 `fork()` 产生一个子进程；子进程继承两个 fd，对每个有效 fd 调用 `file_dup`，`file.ref` 变为 4；测试模拟子进程进入 ZOMBIE 后由父进程 `wait()` 回收，`proc_wait` 对子进程两个 fd 分别 `file_close`，`file.ref` 降为 2；父进程最后关闭 fd3、fd4，`file.ref` 依次降为 1、0，归零时清空 file 槽并 `inode_put`。前提是没有第三个进程/其他 fd 再引用同一 file，且每次关闭均通过正常 `sys_close`/`proc_wait` 路径释放：
 
 | 阶段 | 动作 | `file.ref` |
 | --- | --- | --- |
@@ -646,7 +648,7 @@ Makefile 虽然为 C 编译加入 `-MD`，但没有显式 `-include` 并使用�
 
 **修复**：提交 `32bdf52` 在 `sysfunc.c` 新增静态 `find_free_fd(proc_t *p)`，只扫描进程 `open_file` 返回最低空闲下标、不修改表；`alloc_fd(file)` 复用它；`sys_open` 在完成路径复制和 open_mode 读取后、调用 `file_open` 之前检查 `find_free_fd(myproc()) == (uint32)-1` 则直接返回 `(uint64)-1`，保留后续二次分配失败时 `file_close(file)` 回滚；`sys_dup` 原有的 `file_dup → alloc_fd 失败 → file_close` 回滚不变。
 
-**验证**：正式自主测试 `test_fd_full.c`（临时副本真实用户态运行，日志 `docs/lab-9-test-logs/self-test.log`）验证 fd 3～9 填满、16 次 dup 失败、满表 `OPEN_CREATE` 失败、释放 fd3 后只读打开仍失败证明无创建副作用、再次 CREATE 复用 fd3、写入/lseek/读回与 fstat 校验、清理后再次 dup 复用 fd3 且 stdout/stderr 正常，共 15 条 PASS 与 `FD_FULL_TEST_PASS`；官方四项测试重新回归通过。属于源码复查发现并由用户态自主测试验证的问题。
+**验证**：正式自主测试 `test_fd_full.c`（临时副本真实用户态运行，日志 `docs/lab-9-test-logs/self-test.log`）验证 fd 3～9 填满、16 次 dup 失败、满表 `OPEN_CREATE` 失败、释放 fd3 后只读打开仍失败说明路径未被创建（结合源码预检查确认无创建副作用）、再次 CREATE 复用 fd3、写入/lseek/读回与 fstat 校验、清理后再次 dup 复用 fd3 且 stdout/stderr 正常，共 15 条 PASS 与 `FD_FULL_TEST_PASS`；官方四项测试重新回归通过。属于源码复查发现并由用户态自主测试验证的问题。
 
 ## 15. 四项官方测试及结果分析
 
@@ -682,7 +684,7 @@ ERROR: ECNU9
 
 ### 15.2 官方测试 2：普通文件与目录项操作
 
-**测试目的**：验证 `open/close/dup/fstat/read/write/lseek/get_dentries` 的组合行为、共享 file 引用、目录枚举以及 `sys_open(..., OPEN_CREATE)` 创建普通文件。
+**测试目的**：验证 `open/close/dup/fstat/read/write/lseek/get_dentries` 的组合行为、`dup` 后描述符可用性及副本关闭后原描述符仍可用、目录枚举、跨块文件读写以及 `sys_open(..., OPEN_CREATE)` 创建普通文件。
 
 **测试过程**：切换临时 `initcode.c` 为 `path="./test_2"`、`argv={"test_2", NULL}`，rebuilt 后运行。测试打开根目录、`dup` 后 `fstat` 并关闭副本，再创建 `/ABC.txt` 并循环写入 500 条格式化记录，`lseek SUB 50` 后读取 50 字节，最后在同一个 root fd 上 `get_dentries` 枚举根目录。
 
@@ -706,7 +708,7 @@ dentry 7: inum = 12, name = ABC.txt
 
 **12390 字节形成原因**：`fprintf(ABC_fd, "%d:%s ", i, ABC_str)` 每个记录后带一个空格，`ABC_str="ABCDEFGHIJKLMNOPQRST"` 为 20 字节：序号 0～9 共 10 条，每条 `1+1+20+1=23` 字节，共 230；序号 10～99 共 90 条，每条 `2+1+20+1=24` 字节，共 2160；序号 100～499 共 400 条，每条 `3+1+20+1=25` 字节，共 10000；合计 `230+2160+10000=12390`，与 `size=12390` 及写完 `offset=12390` 完全一致。`LSEEK_SUB 50` 后偏移为 `12390-50=12340`；最后 50 字节恰为第 498、499 条记录各 25 字节：`498:ABCDEFGHIJKLMNOPQRST ` 与 `499:ABCDEFGHIJKLMNOPQRST `，读回 50 字节后测试在用户缓冲区 `tmp[50]='\0'` 形成 `read data` 字符串；`read` 本身不补 NUL。根目录 `nlink=2` 来自 `/dev` 作为直接子目录；初始 7 个有效目录项（`.,..,test_1..test_4,dev`）占 `7*64=448` 字节；`ABC.txt` 为 inode 12（根 0、4 个测试 ELF 1～4、`dev` 5、六个设备节点 6～11）。dup 副本关闭后原 root fd 仍可 `get_dentries` 并看到新创建的 `ABC.txt`（inode 12）；`test sucess` 确认子进程退出 0 且父进程回收成功。
 
-**结果分析**：该测试验证了独立 open 与 dup 共享 file 的引用生命周期、普通文件多块写入（12390 跨越多个 4KB 数据块）、共享 file 的 offset 与 lseek 边界、fstat 快照、目录逻辑枚举和 `sys_open` 路径创建；官方测试没有覆盖 `dup` 后关闭原 fd 的共享 offset 读取等自主边界，这些由 D1 设计及阶段测试另行覆盖。
+**结果分析**：该测试直接验证了 `dup` 后副本描述符可正常 `fstat`、关闭副本后原 root fd 仍可继续操作、普通文件跨块写入与回退读取（12390 字节跨越多个 4KB 数据块，`LSEEK_SUB 50` 从偏移 12340 读取最后 50 字节）、`fstat` 快照、目录逻辑枚举和 `sys_open` 带 `OPEN_CREATE` 的路径创建。官方 `test_2` 没有交替使用两个描述符读写以验证共享偏移量的联动，也没有覆盖 `lseek` 的 SET/ADD/SUB 完整边界与越界夹取等；这些共享 offset 与 `seek` 边界由实际执行过的阶段 2 内核级测试验证（`AI-20261223-13` 的 `FILE_API_PASS` 覆盖普通文件读写、`lseek` SET/ADD/SUB 与边界夹取、独立 open offset 隔离及 dup 共享 offset；`AI-20261223-14` 的 `STAGE2_FIX_TEST_PASS` 进一步覆盖目录逻辑大小、`lseek` 夹取/对齐与 dup 共享 offset），不归为官方 `test_2` 的覆盖范围。
 
 ![官方测试 2](lab-9需提交文件/tests/official-test-2.png)
 
@@ -788,7 +790,7 @@ A4: Thanks for your kind words!
 1. 初始确认 `/fd_full_test` 不存在（只读 `sys_open` 返回 `(uint32)-1`），stdout/stderr 写入成功；
 2. 循环 `sys_dup(STDOUT)` 填满进程 fd 表，预期依次获得 3～9 共 7 个 fd，检查无重复、无越界、顺序正确；通过 fstat 比较 fd1 与 dup fd 共享同一设备 inode；
 3. 满表后连续 16 次 `sys_dup(STDOUT)` 全部返回 `(uint32)-1`，已有 fd 仍可 fstat/写入；
-4. 满表时 `sys_open("/fd_full_test", OPEN_CREATE|OPEN_READ|OPEN_WRITE)` 返回失败；关闭最低 fd 3 后以 `OPEN_READ` 打开仍失败，证明失败的 CREATE 未创建文件；
+4. 满表时 `sys_open("/fd_full_test", OPEN_CREATE|OPEN_READ|OPEN_WRITE)` 返回失败；关闭最低 fd 3 后以 `OPEN_READ` 打开仍失败，说明失败的 CREATE 未留下可访问文件路径；
 5. 再次带 CREATE 打开成功并复用最低空闲 fd3；写入 18 字节 `Lab9 fd reuse test`，`LSEEK_SET 0`，读回 18 字节逐字节核对；读缓冲区第 18 字节预置哨兵 `0xAA` 未被改写证明 read 不自动补 NUL；fstat 的 size/offset 均为 18；
 6. 关闭文件、unlink 并确认路径不存在；关闭所有 dup fd；再次 dup 返回 fd3；最终 stdout/stderr 写入恢复。
 
@@ -829,9 +831,9 @@ FD_FULL_TEST_PASS
 ### 16.3 结果分析
 
 - **两层容量区分**：进程 `open_file` 容量是 `N_OPEN_FILE_PER_PROC=10`，标准 fd 0/1/2 已占用时恰好获得 7 个新 fd（3～9）；全局 `file_table` 容量是 `N_FILE=128`，本测试没有耗尽全局表，两层限制分别由 `sys_open` 的进程预检查和 `file_open` 的全局预分配保护。
-- **`dup` 失败回滚**：源码中 `sys_dup` 先 `file_dup` 增加共享 file 引用，再 `alloc_fd`；失败调用 `file_close(new_file)` 抵消引用，原 fd 不变。用户态黑盒测试无法直接读取内核 `file_t.ref` 数值，因此报告不声称直接测得了 `file.ref`，而是用连续 16 次失败均返回 -1、已有 fd fstat/写仍正常以及清理后资源复用行为结合源码回滚路径说明引用计数正确性；`file.ref`/`inode.ref`/`nlink` 的区别见第 8 节。
-- **无创建副作用的来源**：提交 `32bdf52` 在 `sys_open` 调用 `file_open` 前用 `find_free_fd` 检查进程 fd 槽，满表时不进入路径解析和 `path_create_inode`，因此释放 fd 后 `OPEN_READ` 仍返回 -1；对比 `8ffe6ac` 的 `file_open → alloc_fd` 顺序，后者在满表带 CREATE 时会留下已创建的文件。
-- **资源复用与无泄漏**：关闭并 unlink 后只读打开路径确认文件已删除，关闭全部 dup fd 后再次 dup 返回最低空闲 fd3，stdout/stderr 最终写入成功，说明进程 fd 槽、全局 file 引用和磁盘目录项均被正确回收；`inode`/cwd 引用由正常 `close`/`wait` 生命周期回收，无残留资源导致的标准流异常。
+- **`dup` 失败回滚**：源码中 `sys_dup` 先 `file_dup` 增加共享 file 引用，再 `alloc_fd`；失败调用 `file_close(new_file)` 抵消引用，原 fd 不变。用户态黑盒测试无法直接读取内核 `file_t.ref` 数值，因此报告不声称直接测得了 `file.ref` 或证明所有内部引用计数无泄漏，只用连续 16 次失败均返回 -1、已有 fd 的 fstat/写入仍正常、清理后 fd 可复用等可观察行为，与源码回滚路径相互印证；`file.ref`/`inode.ref`/`nlink` 的区别见第 8 节。
+- **无创建副作用的来源**：提交 `32bdf52` 在 `sys_open` 调用 `file_open` 前用 `find_free_fd` 检查进程 fd 槽，满表时不进入路径解析和 `path_create_inode`，因此释放 fd 后 `OPEN_READ` 仍返回 -1，说明未留下可访问路径；对比 `8ffe6ac` 的 `file_open → alloc_fd` 顺序，后者在满表带 CREATE 时会留下已创建的文件。
+- **可观察的资源清理与恢复**：关闭新文件并 unlink 后只读打开 `/fd_full_test` 返回失败，表明该路径已不可访问；关闭全部 dup fd 后再次 dup 返回最低空闲 fd3，表明进程 fd 槽可以重新分配；stdout/stderr 最终写入成功，表明标准流仍可正常使用。以上均为用户态黑盒测试可直接证明的行为，不能直接证明内核 `file.ref`/`inode.ref`/`nlink` 的终值、磁盘 inode/data 位图或所有内部资源均无泄漏；这些内部状态需结合源码审查或内核级检查确认。
 
 ![自主测试截图](lab-9需提交文件/tests/self-test.png)
 
@@ -850,9 +852,9 @@ FD_FULL_TEST_PASS
 
 ### 18.1 工具、模型与披露边界
 
-按仓库 `docs/ai-usage.md` 的 Lab9 记录，最近各轮可核实协作采用客户端 **Claude Code**，实际模型为 **DeepSeek-V4.1-Flash**（依据用户提供的实际模型配置与仓库记录；不以回答风格或代理别名推断模型）。记录 ID 覆盖 `AI-20261223-08`～`AI-20261223-20`，每轮均记录了版本范围、真实提示要点、AI 修改/建议、人工处置、实测命令与结果、关联提交，未覆盖旧记录。
+按仓库 `docs/ai-usage.md` 的 Lab9 记录，最近各轮可核实协作采用客户端 **Claude Code**，实际模型为 **DeepSeek-V4.1-Flash**（依据用户提供的实际模型配置与仓库记录；不以回答风格或代理别名推断模型）。记录 ID 覆盖 `AI-20261223-08`～`AI-20261223-23`，每轮均记录了版本范围、真实提示要点、AI 修改/建议、人工处置、实测命令与结果、关联提交（或未提交状态），未覆盖旧记录。
 
-关于 ChatGPT：本次 Lab9 还使用了 ChatGPT 的对话端进行辅助
+关于 ChatGPT：项目既有 Lab8 报告与提交材料中披露曾使用 ChatGPT 对话端辅助设计建议、源码审查、问题定位和修复方案讨论，但其具体模型/版本与 Lab9 逐条交互未在仓库中单独归档；本报告仅将其作为既有披露的辅助类别说明，不编造其在 Lab9 的具体产出，Lab9 可核实记录均归于 Claude Code/DeepSeek-V4.1-Flash。
 
 ### 18.2 分阶段 AI 协作摘要
 
@@ -871,6 +873,9 @@ FD_FULL_TEST_PASS
 | `AI-20261223-18` | 阶段 4 后定向修复 | 维护目录父子 nlink（创建/删除、上限/下溢检查、失败不改计数）；新增 `find_free_fd` 预检查避免进程 fd 表耗尽时 `sys_open` 创建副作用 | 临时 nlink/回滚/bitmap 测试与 fd 耗尽测试、四项官方测试回归；`TMP_NLINK_TEST_PASS`、`FD_FULL_TEST_PASS`；提交 `32bdf52` |
 | `AI-20261223-19` | 官方测试留证 | 独立临时副本默认双核完整 `-Werror` 重跑四项官方测试，保存串口日志，以真实日志渲染 Lab8 样式截图 | 日志与四张 PNG 校验无 panic/assert/test fail，关键输出逐项核对；提交 `b0d169e` |
 | `AI-20261223-20` | 正式自主测试 | 设计并运行 `test_fd_full.c`，保存 `self-test.log`、渲染 `self-test.png`、撰写 14 节 `self-test.md` 并分析引用计数/两层 fd 表极限 | 15 条 PASS、`FD_FULL_TEST_PASS`、`test sucess`；文档源码/日志与实际一致；提交 `b0d169e` |
+| `AI-20261223-21` | 撰写实验报告 | 核对源码、Git 提交与测试日志，生成 18 节 `docs/lab-9.md` | 结构/事实/图片链接自检；提交 `40dff14` |
+| `AI-20261223-22` | 整理正式 Spec 提交材料 | 生成 `前置Spec.md` 副本、`Spec提交模板.md`、`prompts.md`、`reflection.md` | 8 项必交文件与占位符/一致性检查；提交 `ee00a63` |
+| `AI-20261223-23` | 最终纯文档修订 | 修正物理内存历史归属、官方 `test_2` 与阶段 2 测试范围区分、自主测试黑盒结论边界，并同步提交说明文档 | 仅文档核对与 `git diff --check`，未运行 QEMU；本轮待提交 |
 
 ### 18.3 AI 初始实现中的不足与修复闭环
 

@@ -376,14 +376,14 @@ FD_FULL_TEST_PASS
 ### 结果分析
 
 - **fd 表容量与顺序**：进程只继承 fd 0/1/2，7 次 `sys_dup(STDOUT)` 返回 3～9 且无重复，下一次开始返回 `(uint32)-1`，符合 `N_OPEN_FILE_PER_PROC = 10` 的容量限制及 `alloc_fd` 从低到高寻找空闲槽的实现。
-- **dup 失败回滚**：满表后连续 16 次 `sys_dup` 全部返回 `(uint32)-1`，同时通过 `fstat` 比较得到已有 fd 的 inode 号保持一致、写入仍成功。源码中 `sys_dup` 在 `alloc_fd` 失败时调用 `file_close(new_file)`，抵消了此前 `file_dup(file)` 增加的 `file.ref`，因此原 fd 对应的共享 file 引用没有永久增加；由于用户态不能读取内核 `file_t.ref` 字段，本测试没有直接测量引用计数值，而是通过黑盒行为与源码回滚路径共同说明。
-- **open 前置检查和创建副作用修复**：满表状态下带 `OPEN_CREATE` 的 `sys_open` 返回 `(uint32)-1`；释放 fd3 后以只读模式打开 `/fd_full_test` 仍然返回 `(uint32)-1`，证明失败的 CREATE 调用没有在磁盘上创建 inode/dentry。对比提交 `8ffe6ac` 与 `32bdf52`，修复前 `sys_open` 先调用可能创建文件的 `file_open` 再调用 `alloc_fd`，满表失败时文件已存在；修复后新增 `find_free_fd` 预检查并在调用 `file_open` 前返回失败，从而消除创建副作用。全局 `file_table` 耗尽则是另一层资源限制：`file_open` 先 `file_alloc()` 预留全局 128 个 file 槽，若全局槽位耗尽会在 `path_to_inode`/`path_create_inode` 之前返回 `NULL`，两层保护均保留。
+- **dup 失败回滚**：满表后连续 16 次 `sys_dup` 全部返回 `(uint32)-1`，同时通过 `fstat` 比较得到已有 fd 的 inode 号保持一致、写入仍成功。源码中 `sys_dup` 在 `alloc_fd` 失败时调用 `file_close(new_file)`，抵消了此前 `file_dup(file)` 增加的 `file.ref`；由于用户态不能读取内核 `file_t.ref` 字段，本测试没有直接测量引用计数值，只能以已有 fd 的 inode 号与写入行为不变这一黑盒结果，结合源码回滚路径进行说明。
+- **open 前置检查和创建副作用修复**：满表状态下带 `OPEN_CREATE` 的 `sys_open` 返回 `(uint32)-1`；释放 fd3 后以只读模式打开 `/fd_full_test` 仍然返回 `(uint32)-1`，说明失败的 CREATE 调用没有留下可访问的路径；结合修复后 `find_free_fd` 在 `file_open` 前返回失败的源码，可确认未进入路径创建流程。对比提交 `8ffe6ac` 与 `32bdf52`，修复前 `sys_open` 先调用可能创建文件的 `file_open` 再调用 `alloc_fd`，满表失败时文件已存在；修复后新增 `find_free_fd` 预检查并在调用 `file_open` 前返回失败，从而消除创建副作用。全局 `file_table` 耗尽则是另一层资源限制：`file_open` 先 `file_alloc()` 预留全局 128 个 file 槽，若全局槽位耗尽会在 `path_to_inode`/`path_create_inode` 之前返回 `NULL`，两层保护均保留。
 - **fd 复用与文件读写**：释放 fd3 后，带 CREATE 的 open 返回 3；写入 18 字节后 `sys_lseek` 回到 0，`sys_read` 返回 18 且逐字节匹配，缓冲区第 18 字节仍为 `0xAA` 证明 read 不自动补 NUL；`fstat` 的 size/offset 均为 18，说明正常文件路径与共享 file offset 协议工作正常。
-- **资源清理与恢复**：关闭新文件并 unlink 后只读打开失败；关闭所有 dup fd 后再次 dup 返回最低空闲 fd3，stdout/stderr 最终写入成功。说明临时 fd、临时文件与相关内核资源均已正确释放，标准流未受影响。
+- **可观察的资源清理与恢复**：关闭新文件并 unlink 后，只读打开 `/fd_full_test` 返回 `(uint32)-1`，说明该路径已不可访问；关闭所有 dup fd 后再次 `sys_dup(STDOUT)` 返回最低空闲 fd3，说明进程 fd 槽可以重新分配；stdout/stderr 最终写入成功，说明标准流仍可正常使用。以上结论仅限用户态可观察行为，不能直接证明内核 `file.ref`、`inode.ref`、`nlink` 终值、磁盘 inode/data 位图或所有内部资源均无泄漏。
 
 ### 测试局限性
 
-- 本测试是用户态黑盒验证，无法直接读取内核 `file.ref`、`inode.ref` 或 `nlink` 内部字段；`sys_dup` 失败回滚的引用计数正确性主要依据源码路径（`file_dup → alloc_fd 失败 → file_close`）及已有 fd 仍可用的行为推导，不宣称已直接测量 `file.ref` 数值。
+- 本测试是用户态黑盒验证，无法直接读取内核 `file.ref`、`inode.ref` 或 `nlink` 内部字段，也无法读取磁盘 inode/data 位图或枚举全部内核资源；`sys_dup` 失败回滚的引用计数行为主要依据源码路径（`file_dup → alloc_fd 失败 → file_close`）及已有 fd 仍可用的行为推导，不宣称已直接测量 `file.ref` 数值，也不宣称已直接证明所有内部资源无泄漏。
 - 本测试不使用 `fork` 在多进程间共享 file，也不并发耗尽全局 `N_FILE = 128` 的 `file_table`；全局文件表耗尽保护与 fork 引用继承由其他阶段的内核级测试及官方测试覆盖，本自主测试聚焦单进程 `N_OPEN_FILE_PER_PROC = 10` 的 fd 表耗尽。
 - 测试预期标准 fd 恰好为 0、1、2；当前 `initcode` 与 fork/exec 生命周期确实只继承这三个 fd，若未来标准流数量变化，测试中的 7 个新 fd 与起始编号 3 的预期需要同步调整。
 - 临时构建中因项目 `mkfs` 单文件直接索引上限（10 块，40KB），对临时测试 ELF 执行了 strip 去除调试段后再重建镜像；这不改变测试代码、编译告警检查、内核镜像或 QEMU 行为，但复现时需按第 9 节步骤执行。
@@ -391,4 +391,4 @@ FD_FULL_TEST_PASS
 
 ## 14. 测试结论
 
-自主测试全部通过（`FD_FULL_TEST_PASS`，日志最终显示 `======== test sucess ========`）。在本次覆盖的进程 fd 表耗尽、`sys_dup` 连续失败、`sys_open(..., OPEN_CREATE)` 提前失败无创建副作用、最低 fd 复用、文件写入/lseek/读回校验、临时文件与 fd 清理以及标准流恢复等场景中，实际行为均符合前置 Spec D1 对 file/inode/进程资源关系及失败回滚的约定；`sys_dup` 失败路径的 `file.ref` 回滚通过源码核对与行为测试相互印证，未直接读取内核内部引用计数字段。
+自主测试全部通过（`FD_FULL_TEST_PASS`，日志最终显示 `======== test sucess ========`）。在本次覆盖的进程 fd 表耗尽、`sys_dup` 连续失败、`sys_open(..., OPEN_CREATE)` 提前失败无创建副作用、最低 fd 复用、文件写入/lseek/读回校验、临时文件与 fd 清理以及标准流恢复等场景中，实际行为均符合前置 Spec D1 对 file/inode/进程资源关系及失败回滚的约定；`sys_dup` 失败路径的 `file.ref` 回滚通过源码核对与行为测试相互印证，未直接读取内核内部引用计数字段。测试直接证明的是用户态可观察的 fd 复用、路径不可访问和标准流可用，内核引用计数、磁盘位图及所有内部资源是否无泄漏需结合源码审查或内核级检查另行验证。

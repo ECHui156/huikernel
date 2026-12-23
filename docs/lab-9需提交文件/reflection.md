@@ -55,7 +55,7 @@ if (find_free_fd(p) == (uint32)-1)
 
 ## 9. 自主测试设计及真实验证结果
 
-正式自主测试在基于 `32bdf52` 的独立临时副本新增用户态 `src/user/test_fd_full.c`（源码见 `tests/self-test.md`），验证：初始 `/fd_full_test` 不存在；连续 `sys_dup(STDOUT)` 恰好填满 fd 3～9 并检查无重复/越界；满表后连续 16 次 dup 均返回 `(uint32)-1`，已有 fd 仍可 fstat/写入；满表时 `OPEN_CREATE|OPEN_READ|OPEN_WRITE` 打开 `/fd_full_test` 返回失败；释放 fd 3 后只读打开仍失败，证明无创建副作用；再次带 CREATE 打开成功复用 fd 3，写入 18 字节、lseek 回 0 后读回逐字节匹配且无自动 NUL、fstat size/offset 均为 18；清理文件和 dup fd 后再次 dup 返回 fd 3，stdout/stderr 正常。实际日志 `docs/lab-9-test-logs/self-test.log` 输出 15 条 `PASS`、`FD_FULL_TEST_PASS` 与 `test sucess`；四项官方测试随后回归通过。测试不能直接读取内核 `file.ref`，未把黑盒行为夸大为直接测量内部计数。
+正式自主测试在基于 `32bdf52` 的独立临时副本新增用户态 `src/user/test_fd_full.c`（源码见 `tests/self-test.md`），验证：初始 `/fd_full_test` 不存在；连续 `sys_dup(STDOUT)` 恰好填满 fd 3～9 并检查无重复/越界；满表后连续 16 次 dup 均返回 `(uint32)-1`，已有 fd 仍可 fstat/写入；满表时 `OPEN_CREATE|OPEN_READ|OPEN_WRITE` 打开 `/fd_full_test` 返回失败；释放 fd 3 后只读打开仍失败，说明路径未被创建（结合源码预检查确认无创建副作用）；再次带 CREATE 打开成功复用 fd 3，写入 18 字节、lseek 回 0 后读回逐字节匹配且无自动 NUL、fstat size/offset 均为 18；清理文件和 dup fd 后再次 dup 返回 fd 3，stdout/stderr 正常。实际日志 `docs/lab-9-test-logs/self-test.log` 输出 15 条 `PASS`、`FD_FULL_TEST_PASS` 与 `test sucess`；四项官方测试随后回归通过。测试不能直接读取内核 `file.ref`，未把黑盒行为夸大为直接测量内部计数；测试可直接证明的是 fd 可重新分配、临时路径不可访问和标准流可用，不能直接证明内核引用计数、磁盘位图或所有内部资源均无泄漏。
 
 ## 10. 对后续 AI 辅助系统编程的经验总结
 
