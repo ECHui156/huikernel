@@ -49,6 +49,9 @@ uint32 dentry_search_2(inode_t *ip, uint32 inode_num, char *name);
 uint32 dentry_create(inode_t *ip, uint32 inode_num, char *name);
 uint32 dentry_delete(inode_t *ip, char *name);
 uint32 dentry_transmit(inode_t *ip, uint64 dst, uint32 len, bool is_user_dst);
+uint32 dentry_transmit_from(inode_t *ip, uint32 offset, uint64 dst,
+                            uint32 len, bool is_user_dst);
+uint32 dentry_logical_size(inode_t *ip);
 void dentry_print(inode_t *ip);
 inode_t* path_to_inode(char *path);
 inode_t* path_to_parent_inode(char *path, char *name);

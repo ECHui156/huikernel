@@ -245,12 +245,14 @@ uint32 dentry_delete(inode_t *ip, char *name)
 	返回成功填充的数据量(字节)
 	注意: 调用者需持有ip->slk
 */
-uint32 dentry_transmit(inode_t *ip, uint64 dst, uint32 len, bool is_user_dst)
+uint32 dentry_transmit_from(inode_t *ip, uint32 offset, uint64 dst,
+                            uint32 len, bool is_user_dst)
 {
-	assert(ip != NULL, "dentry_transmit: ip is NULL");
-	assert(sleeplock_holding(&ip->slk), "dentry_transmit: slk not held");
-	assert(ip->disk_info.type == INODE_TYPE_DIR, "dentry_transmit: not dir");
-	if (dst == 0 || len < (uint32)sizeof(dentry_t))
+	assert(ip != NULL, "dentry_transmit_from: ip is NULL");
+	assert(sleeplock_holding(&ip->slk), "dentry_transmit_from: slk not held");
+	assert(ip->disk_info.type == INODE_TYPE_DIR, "dentry_transmit_from: not dir");
+	if (dst == 0 || len < (uint32)sizeof(dentry_t) ||
+	    (offset % (uint32)sizeof(dentry_t)) != 0)
 		return 0;
 	if (ip->disk_info.index[0] == 0 || ip->disk_info.size == 0)
 		return 0;
@@ -259,7 +261,7 @@ uint32 dentry_transmit(inode_t *ip, uint64 dst, uint32 len, bool is_user_dst)
 	if (is_user_dst) {
 		p = myproc();
 		assert(p != NULL && p->pgtbl != NULL,
-		       "dentry_transmit: no current proc");
+		       "dentry_transmit_from: no current proc");
 	}
 
 	buffer_t *buf = buffer_get(ip->disk_info.index[0]);
@@ -267,10 +269,15 @@ uint32 dentry_transmit(inode_t *ip, uint64 dst, uint32 len, bool is_user_dst)
 		return 0;
 
 	dentry_t *entries = (dentry_t *)buf->data;
+	uint32 skip = offset / (uint32)sizeof(dentry_t);
 	uint32 copied = 0;
 	for (uint32 i = 0; i < DENTRY_PER_BLOCK; i++) {
 		if (entries[i].name[0] == '\0')
 			continue;
+		if (skip > 0) {
+			skip--;
+			continue;
+		}
 		if ((uint32)sizeof(dentry_t) > len - copied)
 			break;
 		if (is_user_dst)
@@ -284,6 +291,39 @@ uint32 dentry_transmit(inode_t *ip, uint64 dst, uint32 len, bool is_user_dst)
 
 	buffer_put(buf);
 	return copied;
+}
+
+uint32 dentry_transmit(inode_t *ip, uint64 dst, uint32 len, bool is_user_dst)
+{
+	return dentry_transmit_from(ip, 0, dst, len, is_user_dst);
+}
+
+/*
+	返回目录有效目录项组成的逻辑字节流大小
+	调用者需要持有ip->slk
+*/
+uint32 dentry_logical_size(inode_t *ip)
+{
+	assert(ip != NULL, "dentry_logical_size: ip is NULL");
+	assert(sleeplock_holding(&ip->slk), "dentry_logical_size: slk not held");
+	assert(ip->disk_info.type == INODE_TYPE_DIR, "dentry_logical_size: not dir");
+
+	if (ip->disk_info.index[0] == 0 || ip->disk_info.size == 0)
+		return 0;
+
+	buffer_t *buf = buffer_get(ip->disk_info.index[0]);
+	if (buf == NULL)
+		return 0;
+
+	dentry_t *entries = (dentry_t *)buf->data;
+	uint32 count = 0;
+	for (uint32 i = 0; i < DENTRY_PER_BLOCK; i++) {
+		if (entries[i].name[0] != '\0')
+			count++;
+	}
+
+	buffer_put(buf);
+	return count * (uint32)sizeof(dentry_t);
 }
 
 /* 输出目录中所有有效目录项的信息 (for debug) */

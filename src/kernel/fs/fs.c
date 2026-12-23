@@ -48,14 +48,18 @@ file_t* file_open(char *path, uint32 open_mode)
 	if (path == NULL || path[0] == '\0' || !file_open_mode_valid(open_mode))
 		return NULL;
 
+	file_t *file = file_alloc();
+	if (file == NULL)
+		return NULL;
+
 	inode_t *ip = path_to_inode(path);
 	if (ip == NULL) {
 		if ((open_mode & FILE_OPEN_CREATE) == 0)
-			return NULL;
+			goto fail;
 		ip = path_create_inode(path, INODE_TYPE_DATA,
 		                       INODE_MAJOR_DEFAULT, INODE_MINOR_DEFAULT);
 		if (ip == NULL)
-			return NULL;
+			goto fail;
 	}
 
 	inode_lock(ip);
@@ -73,22 +77,20 @@ file_t* file_open(char *path, uint32 open_mode)
 	}
 	inode_unlock(ip);
 
-	if (!valid) {
-		inode_put(ip);
-		return NULL;
-	}
-
-	file_t *file = file_alloc();
-	if (file == NULL) {
-		inode_put(ip);
-		return NULL;
-	}
+	if (!valid)
+		goto fail;
 
 	file->ip = ip;
 	file->readable = (open_mode & FILE_OPEN_READ) != 0;
 	file->writbale = (open_mode & FILE_OPEN_WRITE) != 0;
 	file->offset = 0;
 	return file;
+
+fail:
+	if (ip != NULL)
+		inode_put(ip);
+	file_close(file);
+	return NULL;
 }
 
 /* 关闭文件 */
@@ -133,7 +135,8 @@ uint32 file_read(file_t* file, uint32 len, uint64 dst, bool is_user_dst)
 	}
 
 	if (type == INODE_TYPE_DIR) {
-		uint32 got = dentry_transmit(ip, dst, len, is_user_dst);
+		uint32 got = dentry_transmit_from(ip, file->offset, dst, len,
+		                                  is_user_dst);
 		if (got > 0)
 			file->offset += got;
 		inode_unlock(ip);
@@ -198,7 +201,10 @@ uint32 file_lseek(file_t *file, uint32 lseek_offset, uint32 lseek_flag)
 
 	inode_t *ip = file->ip;
 	inode_lock(ip);
-	uint32 size = ip->disk_info.size;
+	uint16 type = (uint16)ip->disk_info.type;
+	uint32 size = (type == INODE_TYPE_DIR)
+	              ? dentry_logical_size(ip)
+	              : ip->disk_info.size;
 	uint64 candidate;
 
 	if (lseek_flag == FILE_LSEEK_SET) {
@@ -214,6 +220,8 @@ uint32 file_lseek(file_t *file, uint32 lseek_offset, uint32 lseek_flag)
 
 	if (candidate > size)
 		candidate = size;
+	if (type == INODE_TYPE_DIR)
+		candidate -= candidate % (uint32)sizeof(dentry_t);
 	file->offset = (uint32)candidate;
 	uint32 result = file->offset;
 	inode_unlock(ip);
