@@ -70,6 +70,7 @@
 | 2026-12-23 | 回归验证当前 lab-9 分支合入后的 Lab8 inode/dentry/路径实现 | 临时副本 `fs_init` 官方测试入口、`docs/ai-usage.md` | 在 `lab-9` 当前提交 `a8ca084` 的临时副本中恢复 Lab8 官方四组测试入口，使用 Lab8 版 `mkfs` 生成等同磁盘布局，QEMU 实跑并核对日志 | 通过 `git archive HEAD` 创建临时副本，以 `5dd827d:src/mkfs/mkfs.c` 仅替换临时副本 `mkfs.c` 恢复 ABCD.txt/abcd.txt 初始布局，逐组在 `fs_init()` 末尾插入旧 README 测试代码并以诊断告警参数构建；四组测试均在 test end 前正常结束，截取官方测试段后的日志与 `docs/lab-8-test-logs/test-1.log`～`test-4.log` 逐字节一致 | 已确认 inode 生命周期/引用删除、inode 数据读写与多级索引、dentry 增删查及绝对路径/父目录解析正常；未修改正式源码、正式测试、已有日志或图片；临时副本与构建产物待清理 | `test-1.log`～`test-4.log` 均与既有 Lab8 日志 `cmp` 通过；正式分支 `inode.c`/`buf.c`/`bitmap.c` 与 `5dd827d` 无差异，`dentry.c`/`fs.c` 相对 Lab8 仅增加教师 Lab9 TODO 存根；默认 `make` 仍因 Lab9 TODO 空函数触发 `-Werror`，临时回归使用 `-Wno-error=return-type -Wno-error=unused-function`；未运行 Lab9 官方测试 |
 | 2026-12-23 | 完成 Lab9 阶段 0：空闲页统计、接口复核与控制台/系统调用表检查 | `src/kernel/mem/pmem.c`、`src/kernel/syscall/syscall.c`、`docs/ai-usage.md`（并核对 `mem/method.h`、`mem/uvm.c`、`syscall/sysfunc.c`、`proc/exec.c`、`lib/{print.c,uart.c,console.c}`、`device.c`、`Makefile`、`src/loader/`、`mkfs.c`、`initcode.c`） | 在 `lab-9` 提交 `aebafe3` 上实现 `pmem_stat` 分池加锁读取并在解锁后写入两个输出；将系统调用跳转表显式声明为 `syscalls[SYS_MAX_NUM + 1]`，先判范围再判空并保留未知调用处理；核对 `uvm_mmap`/`uvm_heap_grow`/`sys_brk`/`prepare_heap` 权限与继承边界、console/uart/print 适配及 mkfs/initcode 嵌入流程 | `pmem_stat` 分别持 `kern_region.lk`、`user_region.lk` 读取 `allocable` 到局部变量并解锁后写入输出，不扫描链表、不乘 `PGSIZE`、不持锁打印；`device_gpt0_write` 输出顺序与参数一致；`syscall.c` 显式 23 项表避免越界读取，未注册空函数；其余已实现接口经核对无需修改；只修改上述两个源码文件并追加台账 | 已实现并验证 `pmem_stat` 与系统调用表边界；默认 `make -s build` 因 Lab9 后续 TODO 空函数触发 `-Werror=return-type` 失败；严格编译阶段 0 目标对象通过；临时副本诊断构建与 QEMU 验证内核池/用户池各分配一页后各减一、释放后恢复；未实现 Lab9 后续 TODO，未提交或推送 | 默认构建失败点为 `dentry_search_2` 等阶段 1 路径函数；`make -s target/kernel/mem/pmem.o target/kernel/syscall/syscall.o target/kernel/mem/uvm.o target/kernel/lib/{console,print,uart}.o` 全部成功；诊断构建 `PMEM_STAT_TEST initial=(919,31351) after_alloc=(918,31350) after_free=(919,31351)`；临时副本与生成物已清理；`git diff --check` 通过 |
 | 2026-12-23 | 完成 Lab9 阶段 1：路径、目录项、硬链接与设备基础 | `src/kernel/fs/{dentry.c,device.c,fs.c}`、`docs/ai-usage.md` | 实现 `dentry_search_2`/`dentry_transmit`、支持相对路径与 `.`/`..` 的 `__path_to_inode`、`inode_to_path`、`path_create_inode`、`path_link`、`path_unlink`、设备表注册/节点幂等初始化与读写分发，接入 `file_init` 和 `device_init` | 按单块目录布局完成目录反查与紧凑枚举；路径解析支持绝对/相对/cwd/父目录模式并保留分量长度检查；创建目录写入 `.`/`..`、失败回滚新 inode；link 预增 nlink 并在失败时回滚；unlink 按父目录先于目标加锁、拒绝根/./.. 和空目录判断、保持打开引用数据可用；`/dev` 下六个设备节点按 `INODE_MAJOR_*` 注册与校验；`fs_init` 顺序接入初始化 | 阶段 1 功能已在临时副本中动态验证通过，正式源码只改 3 个文件并追加台账；默认全量构建仍因阶段 2 以后 TODO 空函数失败，未修改官方测试/编译选项，未提交或推送 | 默认 `make -s build` 失败于阶段 2 `fs.c` 的 `file_alloc/open/read/write/lseek/dup/get_stat`；严格编译 `dentry.o`/`device.o` 返回 0；临时副本诊断构建成功且仅余阶段 2–4 TODO 警告；QEMU 输出 `STAGE1_TEST_PASS`；临时测试与镜像已清理；`git diff --check` 通过 |
+| 2026-12-23 | 针对修复已删除 cwd 目录内创建/硬链接及设备非法打开模式校验 | `src/kernel/fs/dentry.c`、`src/kernel/fs/device.c`、`docs/ai-usage.md` | 检查前置Spec D1/D2 与路径/设备实现，修复 `path_create_inode`/`path_link` 对已删除父目录 nlink<=0 的处理，修复 `device_open_check` 未拒绝空模式/仅 CREATE/未知标志位的问题，并进行针对性动态验证 | `path_create_inode` 在父目录锁内拒绝非目录或 `nlink<=0`；`path_link` 在目标父目录锁内增加 `nlink>0` 条件，失败继续走既有回滚并写回源 inode nlink；`device_open_check` 增加 `allowed` 掩码与至少一个读写权限检查，保留原设备号/注册/回调检查；未改其他模块与接口 | 修复已完成并通过严格目标编译与临时副本 QEMU 定向测试；默认全量构建仍被阶段 2 以后 TODO 空函数阻塞；未修改前置Spec、官方测试/预期、用户程序或 Makefile，未提交或推送 | `make -s target/kernel/fs/dentry.o target/kernel/fs/device.o` 通过；默认 `make -s build` 失败于阶段 2 `fs.c` file 函数；诊断构建成功且仅余阶段 2–4 TODO 警告；QEMU 设备矩阵/已删除目录创建/硬链接回滚/正常路径/打开引用数据/bitmap 恢复测试全部通过，输出 `STAGEFIX_TEST_PASS`；临时副本与构建产物已清理；`git diff --check` 通过 |
 
 ## 4. 单次协作详细记录模板
 
@@ -1032,6 +1033,31 @@
   - 临时副本 QEMU 动态测试（插入 `fs_init` 末尾，`STAGE1_TEST_PASS`）：重复 `device_init` 后 `/dev` 恰为 `.`/`..` 加六个设备节点且 nlink 未变；设备权限和 zero/null 回调转发正确；创建 `/t`、`a/b/c` 及硬链接后，`path_link` 同名失败使 nlink 不变，`path_link` 成功共享 inode；删除中间项 `b` 后 `dentry_transmit` 紧凑枚举仍包含 `c`/`a2`；`dentry_search_2` 反查及 root inode 0 正常；`inode_to_path` 对根、`/t`、`/t/sub`、空间不足和相对/`.`/`..` 路径行为正确；空目录可删、非空目录拒绝、root/`.`/`..` 拒绝；仅剩打开引用时 unlink 后数据仍可读，释放最后引用后可回收。临时测试、镜像和构建产物已清理，正式仓库未保留测试代码；`dentry_transmit` 的用户态 `uvm_copyout` 分支仅静态检查，未做用户态动态验证。
   - `git -c core.whitespace=cr-at-eol diff --check` 通过；未运行 Lab9 官方用户测试，未执行提交或推送。
 - **关联**：本记录 `AI-20261223-11`；相关记录 `AI-20261223-10`、`AI-20261223-09`；分支 `lab-9`；当前基线 `aebafe3`；文件 `src/kernel/fs/dentry.c`、`src/kernel/fs/device.c`、`src/kernel/fs/fs.c`、`docs/ai-usage.md`；本轮尚未创建提交。
+
+
+### AI-20261223-12 · 2026-12-23 · 修复已删除 cwd 目录内创建/硬链接与设备非法打开模式
+
+- **版本与范围**：`lab-9` 分支，基线提交 `e6b5a56`；仅修改 `src/kernel/fs/dentry.c` 与 `src/kernel/fs/device.c`，并追加本记录；不开展阶段 2、不修改前置Spec/官方测试/用户程序/Makefile。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求针对阶段 0–1 完成后修复两个问题：已删除但被 cwd 引用的目录仍可创建文件/硬链接；`device_open_check` 对 0、仅 `FILE_OPEN_CREATE` 或未知标志位校验不完整。要求核对 D1/D2 与锁/引用约定，使用严格目标编译、默认构建检查、必要时一次临时诊断构建和 QEMU 内核级定向测试验证，不提交推送。
+- **AI 成果**：
+  - `src/kernel/fs/dentry.c:625-630`：`path_create_inode` 在取得 parent 睡眠锁后，将父目录检查改为 `type != INODE_TYPE_DIR || nlink <= 0`，在查重、`inode_create` 和数据块分配前拒绝已从目录树删除但仍被 cwd 引用的目录，解锁并 `inode_put(parent)` 后返回 `NULL`。
+  - `src/kernel/fs/dentry.c:715-721`：`path_link` 保持既有流程，在源 inode 预增写回并解锁后，于目标父目录锁内增加 `parent->disk_info.nlink > 0` 条件；目标父目录已删除时 `linked` 保持 false，继续进入原失败回滚分支，对源 inode 加锁递减 nlink 并 `inode_rw(src, true)` 写回。
+  - `src/kernel/fs/device.c:182-186`：`device_open_check` 在设备号范围、注册状态检查后、回调权限检查前，增加 `allowed = FILE_OPEN_READ | FILE_OPEN_WRITE | FILE_OPEN_CREATE` 掩码检查拒绝未知位，并要求至少包含 `FILE_OPEN_READ` 或 `FILE_OPEN_WRITE`；保留六种设备权限与回调不变。
+- **人工处置**：按用户指定最小修复范围实施；父目录 nlink 检查在对应 inode 睡眠锁内完成并保持到插入目录项；未引入新锁、未直接 `inode_delete`、未修改正常 unlink/相对路径/硬链接语义；未提交或推送。
+- **验证**：
+  - 严格目标编译：`make -s target` 后执行 `make -s target/kernel/fs/dentry.o target/kernel/fs/device.o`，返回 0，无告警。
+  - 默认构建：`make -s build` 失败，错误仍是阶段 2 `src/kernel/fs/fs.c` 的 `file_alloc`、`file_open`、`file_read`、`file_write`、`file_lseek`、`file_dup`、`file_get_stat` 等后续 TODO 空函数触发 `-Werror=return-type`，本轮两文件无新增错误。
+  - 临时副本 `/tmp/huikernel-lab9-stagefix.ST2SPV` 中仅进行一次诊断构建：`make -s build CC='riscv64-linux-gnu-gcc -Wno-error=return-type -Wno-error=unused-function'` 返回 0；25 条警告均来自阶段 2–4 未完成 TODO（`fs.c` 7 个 file 函数、`proc/exec.c` 的 `proc_exec` 与未用 helper、`sysfunc.c` 14 个系统调用存根与未用 `alloc_fd`），`dentry.c`/`device.c` 无警告。
+  - 临时副本 QEMU 内核级测试在 `fs_init` 后允许睡眠上下文运行，实际串口输出：
+    - `BITMAP_BEFORE inode_used=12 inode_hash=0xd419f2bef16799d9 data_used=42 data_hash=0x7c4f53b9e244cd51`
+    - `DEVICE_MATRIX_PASS`：覆盖用户列出的 11 组模式断言，以及非法/未注册 major 和合法 CREATE 组合。
+    - `BITMAP_AFTER_TEST1 ...` 四项与 BEFORE 完全一致，`TEST1_PASS`：`/a` 被 unlink 且 cwd 引用存活、nlink=0 时相对创建 `hidden` 文件与 `sub` 子目录均返回 NULL，恢复 cwd 并释放最后引用后 bitmap 完全恢复。
+    - `BITMAP_AFTER_TEST2 ...` 四项与 BEFORE 完全一致，`TEST2_PASS`：删除 cwd 目录 `/a` 后 `path_link("/source", "ghost")` 返回 `(uint32)-1`，两次缓存/重载检查 `/source` nlink 均为 1，回滚写回正确，释放后 bitmap 完全恢复。
+    - `BITMAP_AFTER_TEST3 ...` 四项与 BEFORE 完全一致，`TEST3_PASS`：正常创建文件/目录、正常硬链接及 unlink、同名 link 失败 nlink 不变、非空目录拒绝删除、已 unlink 文件保持打开引用仍可读数据、最后引用释放后回收均通过。
+    - 最终输出 `STAGEFIX_TEST_PASS`；临时测试、磁盘镜像和诊断产物已清理，正式代码未保留测试入口。
+  - `git diff --stat` 仅显示 `src/kernel/fs/dentry.c`（4 行变更）与 `src/kernel/fs/device.c`（7 行新增）加上本台账；`git -c core.whitespace=cr-at-eol diff --check` 通过；未运行 Lab9 官方用户测试（阶段 2 以后未完成），未执行提交或推送。
+- **关联**：本记录 `AI-20261223-12`；相关记录 `AI-20261223-11`、`AI-20261223-10`；分支 `lab-9`；起点提交 `e6b5a56`；文件 `src/kernel/fs/dentry.c`、`src/kernel/fs/device.c`、`docs/ai-usage.md`；本轮尚未创建提交。
 
 ### 记录 N：<任务名称>
 

@@ -178,6 +178,13 @@ bool device_open_check(uint16 major, uint32 open_mode)
 		return false;
 	if (device_table[major].name[0] == '\0')
 		return false;
+
+	uint32 allowed = FILE_OPEN_READ | FILE_OPEN_WRITE | FILE_OPEN_CREATE;
+	if ((open_mode & ~allowed) != 0)
+		return false;
+	if ((open_mode & (FILE_OPEN_READ | FILE_OPEN_WRITE)) == 0)
+		return false;
+
 	if ((open_mode & FILE_OPEN_READ) && device_table[major].read == NULL)
 		return false;
 	if ((open_mode & FILE_OPEN_WRITE) && device_table[major].write == NULL)

@@ -622,7 +622,8 @@ inode_t* path_create_inode(char *path, uint16 type, uint16 major, uint16 minor)
 	}
 
 	inode_lock(parent);
-	if (parent->disk_info.type != INODE_TYPE_DIR) {
+	if (parent->disk_info.type != INODE_TYPE_DIR ||
+	    parent->disk_info.nlink <= 0) {
 		inode_unlock(parent);
 		inode_put(parent);
 		return NULL;
@@ -713,6 +714,7 @@ uint32 path_link(char *old_path, char *new_path)
 	bool linked = false;
 	inode_lock(parent);
 	if (parent->disk_info.type == INODE_TYPE_DIR &&
+	    parent->disk_info.nlink > 0 &&
 	    dentry_search(parent, name) == INVALID_INODE_NUM) {
 		if (dentry_create(parent, src_num, name) != (uint32)-1)
 			linked = true;
