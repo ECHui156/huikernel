@@ -181,6 +181,55 @@ uint64 sys_getpid()
     return (uint64)myproc()->pid;
 }
 
+/* 检查用户地址区间是否已映射且可读, 避免复制函数对非法地址 assert */
+static bool user_range_readable(pgtbl_t pgtbl, uint64 addr, uint64 len)
+{
+    if (pgtbl == NULL || len == 0 || addr >= VA_MAX || len > VA_MAX - addr)
+        return false;
+
+    uint64 end = addr + len;
+    if (end < addr)
+        return false;
+
+    for (uint64 va = ALIGN_DOWN(addr, PGSIZE); va < end; va += PGSIZE) {
+        pte_t *pte = vm_getpte(pgtbl, va, false);
+        if (pte == NULL || (*pte & PTE_V) == 0 || PTE_CHECK(*pte) ||
+            (*pte & PTE_U) == 0 || (*pte & PTE_R) == 0)
+            return false;
+    }
+    return true;
+}
+
+/* 从旧用户页表复制容量内有 NUL 的有界字符串 */
+static bool copy_user_string(pgtbl_t pgtbl, uint64 uaddr, char *dst, uint32 cap)
+{
+    if (pgtbl == NULL || dst == NULL || cap == 0 || uaddr == 0)
+        return false;
+
+    memset(dst, 0, cap);
+    for (uint32 i = 0; i < cap; i++) {
+        uint64 addr = uaddr + i;
+        if (addr < uaddr || !user_range_readable(pgtbl, addr, 1))
+            return false;
+        uvm_copyin(pgtbl, (uint64)&dst[i], addr, 1);
+        if (dst[i] == '\0')
+            return true;
+    }
+    return false;
+}
+
+/* 从旧用户页表读取一个 uint64 指针 */
+static bool copy_user_u64(pgtbl_t pgtbl, uint64 uaddr, uint64 *out)
+{
+    if (out == NULL || !user_range_readable(pgtbl, uaddr, sizeof(uint64)))
+        return false;
+
+    uint64 val = 0;
+    uvm_copyin(pgtbl, (uint64)&val, uaddr, (uint32)sizeof(val));
+    *out = val;
+    return true;
+}
+
 /*
     执行ELF文件以替换当前进程的内容
     char *path
@@ -189,7 +238,61 @@ uint64 sys_getpid()
 */
 uint64 sys_exec()
 {
+    proc_t *p = myproc();
+    pgtbl_t pgtbl = p->pgtbl;
+    uint64 path_addr, argv_addr;
+    arg_uint64(0, &path_addr);
+    arg_uint64(1, &argv_addr);
 
+    if (path_addr == 0 || argv_addr == 0)
+        return (uint64)-1;
+
+    char path[STR_MAXLEN + 1];
+    if (!copy_user_string(pgtbl, path_addr, path, sizeof(path)))
+        return (uint64)-1;
+
+    char *argbuf = (char *)pmem_alloc(true);
+    char *kargv[ELF_MAXARGS + 1];
+    memset(kargv, 0, sizeof(kargv));
+    int argc = 0;
+    bool ok = true;
+
+    for (int i = 0; i < ELF_MAXARGS; i++) {
+        uint64 arg_ptr;
+        uint64 elem_addr = argv_addr + (uint64)i * sizeof(uint64);
+        if (!copy_user_u64(pgtbl, elem_addr, &arg_ptr)) {
+            ok = false;
+            break;
+        }
+        if (arg_ptr == 0) {
+            argc = i;
+            break;
+        }
+        char *slot = argbuf + i * ELF_MAXARG_LEN;
+        if (!copy_user_string(pgtbl, arg_ptr, slot, ELF_MAXARG_LEN)) {
+            ok = false;
+            break;
+        }
+        kargv[i] = slot;
+        argc = i + 1;
+    }
+
+    if (ok && argc == ELF_MAXARGS) {
+        uint64 terminator = 0;
+        uint64 elem_addr = argv_addr + (uint64)ELF_MAXARGS * sizeof(uint64);
+        if (!copy_user_u64(pgtbl, elem_addr, &terminator) || terminator != 0)
+            ok = false;
+    }
+
+    if (!ok) {
+        pmem_free((uint64)argbuf, true);
+        return (uint64)-1;
+    }
+    kargv[argc] = NULL;
+
+    int ret = proc_exec(path, kargv);
+    pmem_free((uint64)argbuf, true);
+    return ret < 0 ? (uint64)-1 : (uint64)ret;
 }
 
 /* 构建fd->file的映射, 返回fd */
@@ -236,7 +339,15 @@ uint64 sys_close()
 */
 uint64 sys_read()
 {
+    file_t *file = NULL;
+    uint32 len;
+    uint64 addr;
 
+    if (arg_fd(0, NULL, &file) < 0)
+        return 0;
+    arg_uint32(1, &len);
+    arg_uint64(2, &addr);
+    return (uint64)file_read(file, len, addr, true);
 }
 
 /*
@@ -248,7 +359,15 @@ uint64 sys_read()
 */
 uint64 sys_write()
 {
+    file_t *file = NULL;
+    uint32 len;
+    uint64 addr;
 
+    if (arg_fd(0, NULL, &file) < 0)
+        return 0;
+    arg_uint32(1, &len);
+    arg_uint64(2, &addr);
+    return (uint64)file_write(file, len, addr, true);
 }
 
 /*

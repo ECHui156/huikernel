@@ -3,6 +3,7 @@
 // proc.c: 进程管理相关
 
 void proc_init();                                   // 进程模块初始化
+void proc_set_name(proc_t *p, const char *name);    // 设置有界进程名
 proc_t *proc_alloc();                               // 进程申请
 void proc_free(proc_t *p);                          // 进程释放
 

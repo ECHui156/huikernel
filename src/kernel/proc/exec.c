@@ -116,5 +116,96 @@ static uint64 prepare_stack(pgtbl_t new_pgtbl, char **argv, int *arg_count)
 */
 int proc_exec(char *path, char **argv)
 {
-	
+	if (path == NULL || argv == NULL)
+		return -1;
+
+	proc_t *p = myproc();
+	assert(p != NULL, "proc_exec: no current proc");
+
+	// 先构造全新的地址空间, 提交前不修改旧进程资源
+	trapframe_t *new_tf = (trapframe_t *)pmem_alloc(false);
+	pgtbl_t new_pgtbl = proc_pgtbl_init((uint64)new_tf);
+
+	inode_t *ip = path_to_inode(path);
+	if (ip == NULL)
+		goto fail_pgtbl;
+
+	inode_lock(ip);
+	bool valid = (ip->disk_info.type == INODE_TYPE_DATA);
+	elf_header_t eh;
+	memset(&eh, 0, sizeof(eh));
+	if (valid) {
+		if (ip->disk_info.size < sizeof(elf_header_t) ||
+		    inode_read_data(ip, 0, (uint32)sizeof(elf_header_t), &eh, false) !=
+		        (uint32)sizeof(elf_header_t))
+			valid = false;
+	}
+	if (valid && eh.magic != ELF_MAGIC)
+		valid = false;
+	if (valid && eh.ph_ent_size != sizeof(program_header_t))
+		valid = false;
+	if (valid && eh.ph_ent_num == 0)
+		valid = false;
+	if (valid) {
+		uint64 ph_bytes = (uint64)eh.ph_ent_num * (uint64)sizeof(program_header_t);
+		if (eh.ph_off > (uint64)ip->disk_info.size ||
+		    ph_bytes > (uint64)ip->disk_info.size - eh.ph_off)
+			valid = false;
+	}
+	if (!valid) {
+		inode_unlock(ip);
+		inode_put(ip);
+		goto fail_pgtbl;
+	}
+
+	uint64 new_heap_top = prepare_heap(new_pgtbl, ip, &eh);
+	inode_unlock(ip);
+	inode_put(ip);
+	if (new_heap_top == (uint64)-1)
+		goto fail_pgtbl;
+
+	int argc = 0;
+	uint64 new_sp = prepare_stack(new_pgtbl, argv, &argc);
+	if (new_sp == (uint64)-1)
+		goto fail_pgtbl;
+
+	// 新地址空间、栈和寄存器全部就绪, 在此一次性提交
+	new_tf->user_to_kern_epc = eh.entry;
+	new_tf->sp = new_sp;
+	new_tf->a1 = new_sp;
+	new_tf->a0 = (uint64)argc;
+
+	pgtbl_t old_pgtbl = p->pgtbl;
+	mmap_region_t *old_mmap = p->mmap;
+
+	p->pgtbl = new_pgtbl;
+	p->tf = new_tf;
+	p->heap_top = new_heap_top;
+	p->heap_base = new_heap_top;
+	p->ustack_npage = 1;
+	p->mmap = NULL;
+
+	const char *name = path;
+	for (const char *s = path; *s != '\0'; s++) {
+		if (*s == '/')
+			name = s + 1;
+	}
+	if (name[0] == '\0')
+		name = path;
+	proc_set_name(p, name);
+
+	// 提交后销毁旧资源, 不再访问旧用户地址
+	uvm_destroy_pgtbl(old_pgtbl);
+	mmap_region_t *m = old_mmap;
+	while (m != NULL) {
+		mmap_region_t *next = m->next;
+		mmap_region_free(m);
+		m = next;
+	}
+
+	return argc;
+
+fail_pgtbl:
+	uvm_destroy_pgtbl(new_pgtbl);
+	return -1;
 }

@@ -33,7 +33,7 @@ static int sched_next[NCPU];
 static void proc_try_wakeup(proc_t *p);
 
 /* 设置进程名称(仅用于debug) */
-static void proc_set_name(proc_t *p, const char *name)
+void proc_set_name(proc_t *p, const char *name)
 {
     int i = 0;
     while (i < (int)sizeof(p->name) - 1 && name[i] != '\0')

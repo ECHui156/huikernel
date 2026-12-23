@@ -1107,6 +1107,53 @@
   - `git diff --stat` 仅三个指定源码文件加本台账；`git -c core.whitespace=cr-at-eol diff --check` 通过；临时副本、磁盘镜像和构建产物已清理；未运行 Lab9 官方用户测试，未执行提交或推送。
 - **关联**：本记录 `AI-20261223-14`；相关记录 `AI-20261223-13`、`AI-20261223-12`；分支 `lab-9`；起点提交 `c87e72c`；文件 `src/kernel/fs/dentry.c`、`src/kernel/fs/fs.c`、`src/kernel/fs/method.h`、`docs/ai-usage.md`；本轮尚未创建提交。
 
+### AI-20261223-15 · 2026-12-23 · 完成 Lab9 阶段 3：ELF 装载、exec 与官方 test_1
+
+- **版本与范围**：`lab-9` 分支，起点提交 `7d9b052`；本阶段修改 `src/kernel/proc/exec.c`、`src/kernel/proc/proc.c`、`src/kernel/proc/method.h`、`src/kernel/syscall/sysfunc.c`、`src/kernel/syscall/syscall.c` 并追加本记录；未修改官方用户程序、官方测试断言/预期、Makefile、长期编译选项或 `前置Spec.md`，未提前实现阶段 4 系统调用。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求完成 Lab-9 阶段 3：跑通 `initcode → fork → exec → test_1 → exit → wait`；按 D3 先在 `sys_exec` 从旧页表复制路径、argv 指针数组与参数字符串，限制最多 32 个参数并检查第 33 个指针为 NULL、检查每个字符串在容量内有 NUL、安全处理非法用户地址；在 `proc_exec` 中先构造新 trapframe/页表，校验 ELF 头与程序头表后调用既有 `prepare_heap`/`prepare_stack`，一次提交新状态并释放旧页表/mmap 描述；接通 `SYS_exec/SYS_read/SYS_write` 与返回后刷新当前 trapframe；用默认构建检查，必要时仅在本次构建/运行使用诊断 `CC`，在默认双核 QEMU 运行官方 `test_1` 并输入 `ECNU9`，保存真实串口输出；不自动提交或推送。
+- **AI 成果**：
+  - `src/kernel/proc/exec.c:117`：实现 `proc_exec(path, argv)`。以 `pmem_alloc(false)` 取得清零的新 trapframe，再调用 `proc_pgtbl_init` 建新页表；通过 `path_to_inode` 取得 ELF inode 并加锁，检查 `INODE_TYPE_DATA`、文件大小至少覆盖 ELF 头且头读满、`ELF_MAGIC`、`ph_ent_size == sizeof(program_header_t)`、`ph_ent_num != 0`，并用 uint64 计算 `ph_ent_num * sizeof(program_header_t)` 检查 `ph_off` 与表范围不超出文件且不溢出；持 inode 锁调用原 `prepare_heap`（内部已 `load_segment`，未重复调用、未改写 helper 的 panic/assert），随后解锁并 `inode_put`；检查 `prepare_heap` 与 `prepare_stack` 的 `(uint64)-1` 失败返回值。
+  - `proc_exec` 提交与清理：全部就绪后设置 `new_tf->user_to_kern_epc = eh.entry`、`sp = a1 = new_sp`、`a0 = argc`；保存旧 `pgtbl`/`mmap` 后一次性切换到新页表、新 trapframe、`heap_top = heap_base = new_heap_top`、`ustack_npage = 1`、`mmap = NULL`；以路径最后一个 `/` 后文件名为准，通过公开的 `proc_set_name` 有界复制并保证 NUL；保留 pid、父子关系、cwd 与全部打开文件。提交后用 `uvm_destroy_pgtbl(old_pgtbl)` 回收旧页表（含旧 trapframe 与旧映射页），再按保存的 `next` 指针逐个 `mmap_region_free` 旧 mmap 描述，不重复释放映射页；提交前所有失败统一 `uvm_destroy_pgtbl(new_pgtbl)` 并返回 `-1`，新 trapframe 不再单独 `pmem_free`。
+  - `src/kernel/proc/proc.c:36`、`src/kernel/proc/method.h:6`：将 `proc_set_name` 由 `static` 调整为外部可见并增加声明，保留原有有界复制与 NUL 终止逻辑。
+  - `src/kernel/syscall/sysfunc.c:185-236`：新增 `user_range_readable`、`copy_user_string`、`copy_user_u64` 三个静态辅助函数。复制前检查地址 `< VA_MAX`、范围无溢出，并逐页用 `vm_getpte` 验证 `PTE_V`、叶子项、`PTE_U` 与 `PTE_R`，避免非法地址触发 `uvm_copyin` 断言；`copy_user_string` 先清零目标缓冲区，再按字节安全校验并复制，仅在容量内读到 NUL 时返回成功，不对未终止缓冲区调用 `strlen`。
+  - `src/kernel/syscall/sysfunc.c:239`：实现 `sys_exec`。从旧页表复制有限长 `path[STR_MAXLEN + 1]`；用 `pmem_alloc(true)` 申请一页作为 32 个 `ELF_MAXARG_LEN` 字符串槽，内核栈仅保留 `argv[ELF_MAXARGS + 1]` 与小型局部变量；最多读取 32 个 64 位指针，遇 NULL 结束，恰好 32 个非空参数时单独读取第 33 个指针并要求为 NULL；每个字符串必须在 `ELF_MAXARG_LEN` 容量内有 NUL，否则失败；所有成功/失败路径均在 `proc_exec` 返回后释放临时内核页，提交后不再访问旧用户地址。
+  - `src/kernel/syscall/sysfunc.c:340,360`：实现 `sys_read`/`sys_write`，按 `(fd, len, addr)` 用 `arg_fd` 校验 fd 后调用 `file_read`/`file_write` 并标记用户缓冲区，失败返回 0。
+  - `src/kernel/syscall/syscall.c:13-15,32-34`：注册 `SYS_exec`、`SYS_read`、`SYS_write`；分发拆为 `uint64 ret = syscalls[sys_num]();` 后在服务函数返回后重新 `myproc()` 取得当前 `tf` 再写 `a0`，确保 exec 提交新 trapframe 后返回值写入新 tf。核对 `trap_user_handler` 仅在 `scause == 8` 的 ecall 分支前移旧 PC 4 字节，且 `trap_user_return` 每次重新取得 `myproc()->tf`，exec 成功后不再使用旧 tf，无需修改 trap 文件。
+- **人工处置**：按阶段边界实现；未修改教师 helper 的 panic/assert、官方测试、用户程序、Makefile 或长期编译选项；未给阶段 4 系统调用空函数添加假返回值；未提交或推送。
+- **验证**：
+  - 默认构建：在主工作区执行 `make -s clean && make -s build`，返回 2；阻断项全部为阶段 4 未实现的 `src/kernel/syscall/sysfunc.c` 空函数：`sys_open`、`sys_close`、`sys_lseek`、`sys_dup`、`sys_fstat`、`sys_get_dentries`、`sys_mkdir`、`sys_chdir`、`sys_print_cwd`、`sys_link`、`sys_unlink` 触发 `-Werror=return-type`，以及静态 `alloc_fd` 未使用触发 `-Werror=unused-function`（共 12 条）；本轮 `sys_exec`/`sys_read`/`sys_write` 未产生告警。
+  - 严格目标编译：`make -s target/kernel/proc/exec.o target/kernel/proc/proc.o target/kernel/syscall/syscall.o` 返回 0，无告警。`sysfunc.c` 单独严格编译仍被上述阶段 4 存根阻断；使用 `make -s target/kernel/syscall/sysfunc.o CC='riscv64-linux-gnu-gcc -Wno-error=return-type -Wno-error=unused-function'` 返回 0，12 条警告逐条均为上述未实现存根与 `alloc_fd`，本轮新增函数无告警。
+  - 临时副本 `/tmp/huikernel-lab9-stage3.z0XRfu` 诊断构建：`make -s build CC='riscv64-linux-gnu-gcc -Wno-error=return-type -Wno-error=unused-function'` 返回 0，12 条警告同上；未修改正式 Makefile。对生成的 `target/user/test_1.elf` 执行 `riscv64-linux-gnu-readelf -h -l`，入口 `0x107e`，含 `LOAD R E`（偏移/虚拟地址 `0x1000`，文件/内存大小 `0x1000`）与 `LOAD RW`（`0x2000`，文件 `0x38`、内存 `0xbf`）两个段，确认全局 `input` 所在数据/`bss` 段带写权限，`prepare_heap` 会按 program header 映射 `PTE_R|PTE_W`。
+  - 官方 `test_1` 双核运行：临时副本中执行诊断构建后，通过 pexpect 驱动 `make -s run CC='riscv64-linux-gnu-gcc -Wno-error=return-type -Wno-error=unused-function'`（Makefile 默认 `CPUNUM=2`，QEMU `-smp 2`），在 `INPUT: ` 后输入 `ECNU9\r`，实际串口输出保存于 `/tmp/stage3_test1_serial.log`，关键输出逐字摘录如下（`initcode` 以 `sizeof` 写字符串会附带的 NUL 字节在日志中保留，下列展示可读部分）：
+    ```text
+    run ./test_1   test_1 111 222 333
+    ======== test start  ========
+    get 4 argument:
+    arg 0 = test_1
+    arg 1 = 111
+    arg 2 = 222
+    arg 3 = 333
+    INPUT: ECNU9
+    OUTPUT: ECNU9
+    ERROR: ECNU9
+    ======== test sucess ========
+    ```
+    结果核对：`argc = 4` 且 `argv` 依次为 `test_1`、`111`、`222`、`333`；stdout 输出输入内容 `ECNU9`，stderr 由设备层加 `ERROR` 前缀输出；`test_1` 调用 `sys_exit(0)` 后父进程 `wait` 得到目标子进程 pid 且退出状态为 0，才打印 `test sucess` 横幅。看到横幅后以 QEMU `Ctrl-A x` 正常退出，未卡住。
+  - 额外临时失败路径测试（仅存在于临时副本）：新增临时 `src/user/test_exec_fail.c` 并仅在临时副本改 `initcode.c` 路径为 `./test_exec_fail`，重新诊断构建并以相同默认双核配置运行；实际串口输出保存于 `/tmp/stage3_test_exec_fail_serial.log`：
+    ```text
+    EXEC_FAIL_TEST_START argc=4
+    EXEC_MISSING_FAIL_PASS
+    EXEC_LONG_ARG_FAIL_PASS
+    EXEC_33ARGS_FAIL_PASS
+    EXEC_BAD_PTR_FAIL_PASS
+    EXEC_FAIL_TEST_PASS
+    ======== test sucess ========
+    ```
+    该临时测试覆盖：连续 8 次 `exec` 不存在路径均返回 `-1` 且旧进程局部/全局变量与 argv 保持可用，验证 D3 提交前失败不破坏旧上下文及新页表清理不崩溃；135 字节超长参数被 `ELF_MAXARG_LEN` 槽容量拒绝；33 个非空参数被第 33 个指针检查拒绝；未映射的 path/argv 用户指针返回 `-1` 而未触发断言 panic；全部通过后原 `test_exec_fail` 正常 `exit 0` 并由父进程 `wait` 成功。
+  - 清理与状态：工作区执行 `make -s clean` 清除 `target/` 与生成的 `src/user/initcode.h`；临时副本、临时测试文件与辅助脚本已清理（串口日志仅作为 `/tmp` 证据保留）；`git -c core.whitespace=cr-at-eol diff --check` 通过；最终 `git status --short` 仅包含本阶段 5 个源码文件与 `docs/ai-usage.md`；未运行官方 `test_2`/`test_3`/`test_4`（依赖阶段 4 系统调用），未提交或推送。
+- **关联**：本记录 `AI-20261223-15`；相关记录 `AI-20261223-14`、`AI-20261223-13`；分支 `lab-9`；起点提交 `7d9b052`；文件 `src/kernel/proc/exec.c`、`src/kernel/proc/proc.c`、`src/kernel/proc/method.h`、`src/kernel/syscall/sysfunc.c`、`src/kernel/syscall/syscall.c`、`docs/ai-usage.md`；本轮尚未创建提交。
+
 ### 记录 N：<任务名称>
 
 - **日期**：

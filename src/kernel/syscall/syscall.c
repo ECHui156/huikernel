@@ -10,7 +10,9 @@ static uint64 (*syscalls[SYS_MAX_NUM + 1])(void) = {
     [SYS_exit] sys_exit,
     [SYS_sleep] sys_sleep,
     [SYS_getpid] sys_getpid,
-
+    [SYS_exec] sys_exec,
+    [SYS_read] sys_read,
+    [SYS_write] sys_write,
 };
 
 // 基于系统调用表的请求跳转
@@ -27,7 +29,9 @@ void syscall()
         printf("unknown syscall %d from pid = %d\n", sys_num, p->pid);
         panic("syscall");
     }
-    p->tf->a0 = syscalls[sys_num]();
+    uint64 ret = syscalls[sys_num]();
+    p = myproc();
+    p->tf->a0 = ret;
 }
 
 /*
