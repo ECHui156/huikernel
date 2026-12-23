@@ -1183,6 +1183,41 @@
   - 清理与状态：主工作区已执行 `make -s clean` 清除 `target/` 与生成文件；临时副本、临时测试文件、patched ELF、辅助脚本与构建日志已清理，串口原始日志保留于 `/tmp/stage3fix_test1_serial.log`、`/tmp/stage3fix_extra_serial.log`；`git -c core.whitespace=cr-at-eol diff --check` 通过；`git status --short` 仅 `src/kernel/proc/exec.c`、`src/kernel/syscall/sysfunc.c` 与 `docs/ai-usage.md`；未提交或推送。
 - **关联**：本记录 `AI-20261223-16`；相关记录 `AI-20261223-15`、`AI-20261223-14`；分支 `lab-9`；基线提交 `962e73a`；文件 `src/kernel/proc/exec.c`、`src/kernel/syscall/sysfunc.c`、`docs/ai-usage.md`；本轮尚未创建提交。
 
+### AI-20261223-17 · 2026-12-23 · 完成 Lab9 阶段 4：补齐系统调用并联调四项官方测试
+
+- **版本与范围**：`lab-9` 分支，基线提交 `35612e3`；正式源码仅修改 `src/kernel/syscall/sysfunc.c` 与 `src/kernel/syscall/syscall.c`，并追加本记录；未修改官方测试、用户库、`src/user/initcode.c`（仅测试期间临时切换并恢复原字节）、Makefile、`前置Spec.md` 或长期编译选项。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求完成 Lab-9 阶段 4：对照 `src/user/syscall.c`/`syscall_num.h`、内核 `syscall/{type,method,syscall,sysfunc}.c` 核对编号 1–22 的声明、定义、注册、参数宽度和返回值，补齐 10、11、14–22 共 11 个系统调用；按 D1–D3 与骨架约定处理路径有界复制、文件引用/fd 分配失败回退、目录枚举、mkdir/chdir/print_cwd 临时页释放、link/unlink 错误码转换与用户缓冲区检查；恢复默认工具链、双核、全部 `-Werror`，每次仅切换 `initcode.c` 的 path/argv 并 `make clean && make build` 后 `make run`，按 `test_2 → test_3 → test_4 → test_1` 逐项运行并核对真实数据，日志放 target 之外，结束后恢复 `initcode.c`；最后默认参数干净构建并核对官方文件未改写；不自动提交或推送。
+- **AI 成果**：
+  - `src/kernel/syscall/sysfunc.c:242`：新增静态辅助 `copy_user_arg_string(n, dst, cap)`，取当前进程页表并通过既有 `copy_user_string` 将第 n 个字符串参数有界复制并保证容量内 NUL。
+  - `sys_open`（`:337`）：复制 `path[STR_MAXLEN + 1]`，`arg_uint32(1)` 读取 open_mode，调用 `file_open`；成功后 `alloc_fd(file)`，按 `(uint32)-1` 判断失败并 `file_close(file)` 退回新取得引用，成功返回 fd，失败返回 `(uint64)-1`。
+  - `sys_close`（`:363`）：`arg_fd(0, &fd, &file)` 验证 fd 与 file 后清空 `p->open_file[fd]` 再 `file_close(file)`；无效 fd/重复关闭返回 `(uint64)-1`，不破坏其他 fd。
+  - `sys_lseek`（`:440`）：按 `(fd, offset, flag)` 读取 uint32 参数，`arg_fd` 验证后调用 `file_lseek`，将 `(uint32)-1` 转为 `(uint64)-1`，成功返回新 offset。
+  - `sys_dup`（`:461`）：`arg_fd` 取源 file，`file_dup` 增加共享引用，`alloc_fd` 分配新 fd；`alloc_fd` 返回 `(uint32)-1` 时 `file_close(new_file)` 退回引用并返回 `(uint64)-1`，原 fd 保持不变。
+  - `sys_fstat`（`:485`）：`arg_fd` 验证 fd，读取 64 位 addr，检查 `user_range_accessible(..., sizeof(file_stat_t), PTE_W)` 后调用 `file_get_stat`；非法 fd/地址或失败返回 `(uint64)-1`，成功返回 0。
+  - `sys_get_dentries`（`:511`）：按 `(fd, addr, buf_len)` 读取参数（addr 为 64 位、buf_len 为 32 位）；验证 fd/file 可读，非零长度时用 `user_range_accessible(..., buf_len, PTE_W)` 检查用户目标缓冲区；在 inode 睡眠锁内确认 `INODE_TYPE_DIR` 后每次从头调用 `dentry_transmit(..., is_user_dst=true)`，解锁后返回实际字节数；错误返回 `(uint64)-1`，长度 0 返回 0，不缓存旧目录状态，删除后再次枚举可见最新结果。
+  - `sys_mkdir`（`:550`）：有界复制路径，调用 `path_create_inode(path, INODE_TYPE_DIR, INODE_MAJOR_DEFAULT, INODE_MINOR_DEFAULT)`，成功 `inode_put` 释放返回的临时 inode 引用并返回 0，失败返回 `(uint64)-1`。
+  - `sys_chdir`（`:569`）：有界复制路径并 `path_to_inode` 取得新引用，加锁确认目标为目录后先解锁，再将该引用移交 `p->cwd`，最后释放旧 cwd 引用；非目录/路径失败时释放新引用或直接返回，原 cwd 保持不变。
+  - `sys_print_cwd`（`:603`）：用 `pmem_alloc(true)` 申请一页临时内核缓冲区（不在 4KB 内核栈放置整页数组），调用 `inode_to_path(p->cwd, path, PGSIZE)` 后先检查 `(uint32)-1` 及偏移范围，再以固定格式 `printf("current work directory = %s\n", path + offset)` 输出，成功/失败/空 cwd 所有出口均 `pmem_free` 释放该页。
+  - `sys_link`（`:630`）、`sys_unlink`（`:649`）：分别有界复制两条路径或单条路径，调用 `path_link`/`path_unlink`，将 uint32 返回值 0/-1 显式转换为 `0`/`(uint64)-1`。
+  - `src/kernel/syscall/syscall.c:14-26`：补全系统调用表注册 `SYS_open`、`SYS_close`、`SYS_lseek`、`SYS_dup`、`SYS_fstat`、`SYS_get_dentries`、`SYS_mkdir`、`SYS_chdir`、`SYS_print_cwd`、`SYS_link`、`SYS_unlink`；核对 1–22 共 22 项与用户侧编号、定义、参数顺序/宽度一致，无缺漏、无空实现或占位返回值。
+- **人工处置**：仅修改上述两个正式源文件并追加台账；测试期间按任务要求只临时修改 `src/user/initcode.c` 中 path 与 argc/argv 数组（test_2/test_3/test_4 各保留 `argv[0]` 匹配程序名，test_1 恢复原文件），测试后已恢复为原始字节；未改官方 `test_*.c`、用户库、测试预期、Makefile 或 `前置Spec.md`；未提交或推送。
+- **验证**：
+  - 默认严格构建：完成 11 项实现后执行 `make -s clean && make -s build`，使用默认 `riscv64-linux-gnu-gcc`、`CPUNUM=2` 与全部 `-Werror`，返回 0，输出 `Preparing disk.img...` 与 `===== make success! =====`；最终恢复 `initcode.c` 后再次执行默认 `make -s clean && make -s build` 返回 0，确认恢复后仍可完整严格编译。
+  - 四项官方测试均按顺序在默认双核配置下执行，每项先 `make -s clean && make -s build`（均返回 0）再 `make -s run`，交互使用 pexpect 等待实际提示后发送单行输入；原始串口日志保存在 `/tmp/stage4_test_2.log`、`/tmp/stage4_test_3.log`、`/tmp/stage4_test_4.log`、`/tmp/stage4_test_1.log`（日志中 initcode 以 `sizeof` 写字符串附带的 NUL 字节保留，显示核对时去除）：
+
+| 测试 | 实际输入 | 关键实际输出与核对 | 退出状态依据 | 日志路径 |
+|---|---|---|---|---|
+| test_2 | 无交互输入 | `run ./test_2 test_2`；`file root: type = dir, inum = 0, nlink = 1, size = 448, offset = 0`（参考图 root nlink 为 2，系既有目录 nlink 语义差异，见下）；`file ABC.txt: type = data, inum = 12, nlink = 1, size = 12390, offset = 12390`；`read data = 498:ABCDEFGHIJKLMNOPQRST 499:ABCDEFGHIJKLMNOPQRST `；根目录枚举 8 项含 `dev` 与 `ABC.txt`（inum 12），dup 副本关闭后原 root_fd 枚举正常；`======== test sucess ========` | 子进程正常返回并由父进程 `wait` 得到同 pid 且 `exit_state == 0` 才打印成功横幅 | `/tmp/stage4_test_2.log` |
+| test_3 | 无交互输入 | `current work directory = /`、`/new_workdir`、`/new_workdir/2025_12_22/19:00`、`/`；`read data = hello world!`；`file hello.txt: type = data, inum = 15, nlink = 2, size = 12, offset = 12`；首次根目录枚举 9 项含 `new_workdir`(12) 与 `link.txt`(15)，unlink 后第二次枚举 7 项两项消失；`======== test sucess ========` | 同上；`test_3` 读回完整 hello world! 并退出 0 | `/tmp/stage4_test_3.log` |
+| test_4 | 依次等待 `Q1: `～`Q4: ` 后输入 `Hello`、`Guess who I am`、`How many free memory left`、`Good job`（各一次回车） | `/dev` 枚举 8 项：`.`(5)、`..`(0)、`stdin`(6)、`stdout`(7)、`stderr`(8)、`zero`(9)、`null`(10)、`gpt0`(11)；zero 读 128 字节输出 32 个 0；null 写 128 返回 128、读返回 0（否则测试自行退出 1）；`A1: Hi, I am gpt0!`；`A2: Your procid is 2 and name is test_4.`；`A3: We have 909 free pages in kernel space, 31333 free pages in user space!`；`A4: Thanks for your kind words!`；`======== test sucess ========` | 同上；设备读写断言全部通过并退出 0 | `/tmp/stage4_test_4.log` |
+| test_1 | 等待 `INPUT: ` 后输入 `ECNU9` | `get 4 argument:`；`arg 0 = test_1`、`arg 1 = 111`、`arg 2 = 222`、`arg 3 = 333`；`OUTPUT: ECNU9`；`ERROR: ECNU9`；`======== test sucess ========` | 同上；四个参数、stdout/stderr 与退出 0 均正确 | `/tmp/stage4_test_1.log` |
+
+  - 差异说明：`picture/test-2.png` 参考图中 root fstat 显示 `nlink = 2`，本次实际输出为 `nlink = 1`。该值来自阶段 1 既有 `path_create_inode`/`path_unlink` 对目录 nlink 的处理（创建目录未增加父目录 nlink），不属于阶段 4 系统调用补齐范围，且官方 `test_2.c` 不对其做断言；其余 ABC.txt 的 inum/size/offset、末 50 字节读取、dup/close 后根枚举结果均与任务要求一致。本次未改动 `dentry.c` 或 D2 既有决策。
+  - 最终核对：`cmp src/user/initcode.c` 与测试前备份一致；`git diff --quiet` 对 `src/user/initcode.c`、`src/user/test_1.c`~`test_4.c`、`src/user/help.c`/`help.h`、`src/user/syscall.c`、`src/user/syscall_num.h`、`Makefile`、`前置Spec.md` 均返回 0；系统调用表包含 1–22 全部 22 项；执行 `make -s clean` 清理生成物后，`git status --short` 仅显示 `src/kernel/syscall/sysfunc.c`、`src/kernel/syscall/syscall.c` 与 `docs/ai-usage.md`，`git -c core.whitespace=cr-at-eol diff --check` 通过；临时测试脚本与 initcode 备份已清理，四项串口日志保留在 `/tmp`。
+  - 未动态覆盖的边界：本轮官方四项测试未显式测试 `sys_open/sys_dup` 在 10 槽 fd 表耗尽时的回退、`sys_close/dup/lseek/fstat/get_dentries` 的非法 fd/非目录/不可读/非法用户缓冲区、`sys_print_cwd` 页分配失败等错误分支，均通过源码静态核对（校验在底层操作前、失败释放临时引用/页、返回错误码），未新增自主测试；此前阶段已在内核级测试中验证过 `file_open` 文件表耗尽、目录枚举/锁语义等底层行为。
+- **关联**：本记录 `AI-20261223-17`；相关记录 `AI-20261223-16`、`AI-20261223-15`、`AI-20261223-13`；分支 `lab-9`；基线提交 `35612e3`；文件 `src/kernel/syscall/sysfunc.c`、`src/kernel/syscall/syscall.c`、`docs/ai-usage.md`；本轮尚未创建提交。
+
 ### 记录 N：<任务名称>
 
 - **日期**：

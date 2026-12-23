@@ -11,8 +11,19 @@ static uint64 (*syscalls[SYS_MAX_NUM + 1])(void) = {
     [SYS_sleep] sys_sleep,
     [SYS_getpid] sys_getpid,
     [SYS_exec] sys_exec,
+    [SYS_open] sys_open,
+    [SYS_close] sys_close,
     [SYS_read] sys_read,
     [SYS_write] sys_write,
+    [SYS_lseek] sys_lseek,
+    [SYS_dup] sys_dup,
+    [SYS_fstat] sys_fstat,
+    [SYS_get_dentries] sys_get_dentries,
+    [SYS_mkdir] sys_mkdir,
+    [SYS_chdir] sys_chdir,
+    [SYS_print_cwd] sys_print_cwd,
+    [SYS_link] sys_link,
+    [SYS_unlink] sys_unlink,
 };
 
 // 基于系统调用表的请求跳转

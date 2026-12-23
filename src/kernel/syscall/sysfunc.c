@@ -238,6 +238,17 @@ static bool copy_user_u64(pgtbl_t pgtbl, uint64 uaddr, uint64 *out)
     return true;
 }
 
+/* 将第 n 个字符串参数有界复制到内核缓冲区 */
+static bool copy_user_arg_string(int n, char *dst, uint32 cap)
+{
+    proc_t *p = myproc();
+    if (p == NULL || p->pgtbl == NULL)
+        return false;
+    uint64 uaddr;
+    arg_uint64(n, &uaddr);
+    return copy_user_string(p->pgtbl, uaddr, dst, cap);
+}
+
 /*
     执行ELF文件以替换当前进程的内容
     char *path
@@ -325,7 +336,23 @@ static uint32 alloc_fd(file_t *file)
 */
 uint64 sys_open()
 {
+    uint32 open_mode;
+    char path[STR_MAXLEN + 1];
 
+    if (!copy_user_arg_string(0, path, (uint32)sizeof(path)))
+        return (uint64)-1;
+    arg_uint32(1, &open_mode);
+
+    file_t *file = file_open(path, open_mode);
+    if (file == NULL)
+        return (uint64)-1;
+
+    uint32 fd = alloc_fd(file);
+    if (fd == (uint32)-1) {
+        file_close(file);
+        return (uint64)-1;
+    }
+    return (uint64)fd;
 }
 
 /*
@@ -335,7 +362,18 @@ uint64 sys_open()
 */
 uint64 sys_close()
 {
+    uint32 fd;
+    file_t *file = NULL;
 
+    if (arg_fd(0, &fd, &file) < 0)
+        return (uint64)-1;
+
+    proc_t *p = myproc();
+    if (p == NULL || fd >= N_OPEN_FILE_PER_PROC)
+        return (uint64)-1;
+    p->open_file[fd] = NULL;
+    file_close(file);
+    return 0;
 }
 
 /*
@@ -401,7 +439,18 @@ uint64 sys_write()
 */
 uint64 sys_lseek()
 {
+    file_t *file = NULL;
+    uint32 offset, flag;
 
+    if (arg_fd(0, NULL, &file) < 0)
+        return (uint64)-1;
+    arg_uint32(1, &offset);
+    arg_uint32(2, &flag);
+
+    uint32 ret = file_lseek(file, offset, flag);
+    if (ret == (uint32)-1)
+        return (uint64)-1;
+    return (uint64)ret;
 }
 
 /*
@@ -411,7 +460,20 @@ uint64 sys_lseek()
 */
 uint64 sys_dup()
 {
+    file_t *file = NULL;
+    if (arg_fd(0, NULL, &file) < 0)
+        return (uint64)-1;
 
+    file_t *new_file = file_dup(file);
+    if (new_file == NULL)
+        return (uint64)-1;
+
+    uint32 new_fd = alloc_fd(new_file);
+    if (new_fd == (uint32)-1) {
+        file_close(new_file);
+        return (uint64)-1;
+    }
+    return (uint64)new_fd;
 }
 
 /*
@@ -422,7 +484,21 @@ uint64 sys_dup()
 */
 uint64 sys_fstat()
 {
+    file_t *file = NULL;
+    uint64 addr;
 
+    if (arg_fd(0, NULL, &file) < 0)
+        return (uint64)-1;
+    arg_uint64(1, &addr);
+
+    proc_t *p = myproc();
+    if (p == NULL || p->pgtbl == NULL ||
+        !user_range_accessible(p->pgtbl, addr, (uint64)sizeof(file_stat_t), PTE_W))
+        return (uint64)-1;
+
+    if (file_get_stat(file, addr) != 0)
+        return (uint64)-1;
+    return 0;
 }
 
 /*
@@ -434,7 +510,36 @@ uint64 sys_fstat()
 */
 uint64 sys_get_dentries()
 {
+    file_t *file = NULL;
+    uint64 addr;
+    uint32 buf_len;
 
+    if (arg_fd(0, NULL, &file) < 0)
+        return (uint64)-1;
+    arg_uint64(1, &addr);
+    arg_uint32(2, &buf_len);
+
+    if (file->ip == NULL || !file->readable)
+        return (uint64)-1;
+    if (buf_len != 0) {
+        proc_t *p = myproc();
+        if (p == NULL || p->pgtbl == NULL ||
+            !user_range_accessible(p->pgtbl, addr, buf_len, PTE_W))
+            return (uint64)-1;
+    }
+
+    inode_t *ip = file->ip;
+    inode_lock(ip);
+    if (ip->disk_info.type != INODE_TYPE_DIR) {
+        inode_unlock(ip);
+        return (uint64)-1;
+    }
+
+    uint32 got = 0;
+    if (buf_len != 0)
+        got = dentry_transmit(ip, addr, buf_len, true);
+    inode_unlock(ip);
+    return (uint64)got;
 }
 
 /*
@@ -444,7 +549,16 @@ uint64 sys_get_dentries()
 */
 uint64 sys_mkdir()
 {
+    char path[STR_MAXLEN + 1];
+    if (!copy_user_arg_string(0, path, (uint32)sizeof(path)))
+        return (uint64)-1;
 
+    inode_t *dir = path_create_inode(path, INODE_TYPE_DIR,
+                                     INODE_MAJOR_DEFAULT, INODE_MINOR_DEFAULT);
+    if (dir == NULL)
+        return (uint64)-1;
+    inode_put(dir);
+    return 0;
 }
 
 /*
@@ -454,7 +568,32 @@ uint64 sys_mkdir()
 */
 uint64 sys_chdir()
 {
+    char path[STR_MAXLEN + 1];
+    if (!copy_user_arg_string(0, path, (uint32)sizeof(path)))
+        return (uint64)-1;
 
+    inode_t *target = path_to_inode(path);
+    if (target == NULL)
+        return (uint64)-1;
+
+    inode_lock(target);
+    bool is_dir = (target->disk_info.type == INODE_TYPE_DIR);
+    inode_unlock(target);
+    if (!is_dir) {
+        inode_put(target);
+        return (uint64)-1;
+    }
+
+    proc_t *p = myproc();
+    if (p == NULL) {
+        inode_put(target);
+        return (uint64)-1;
+    }
+    inode_t *old = p->cwd;
+    p->cwd = target;
+    if (old != NULL)
+        inode_put(old);
+    return 0;
 }
 
 /*
@@ -463,7 +602,23 @@ uint64 sys_chdir()
 */
 uint64 sys_print_cwd()
 {
+    proc_t *p = myproc();
+    char *path = (char *)pmem_alloc(true);
 
+    if (p == NULL || p->cwd == NULL) {
+        pmem_free((uint64)path, true);
+        return (uint64)-1;
+    }
+
+    uint32 offset = inode_to_path(p->cwd, path, (uint32)PGSIZE);
+    if (offset == (uint32)-1 || offset >= (uint32)PGSIZE) {
+        pmem_free((uint64)path, true);
+        return (uint64)-1;
+    }
+
+    printf("current work directory = %s\n", path + offset);
+    pmem_free((uint64)path, true);
+    return 0;
 }
 
 /*
@@ -474,7 +629,15 @@ uint64 sys_print_cwd()
 */
 uint64 sys_link()
 {
+    char old_path[STR_MAXLEN + 1];
+    char new_path[STR_MAXLEN + 1];
 
+    if (!copy_user_arg_string(0, old_path, (uint32)sizeof(old_path)) ||
+        !copy_user_arg_string(1, new_path, (uint32)sizeof(new_path)))
+        return (uint64)-1;
+
+    uint32 ret = path_link(old_path, new_path);
+    return ret == 0 ? 0 : (uint64)-1;
 }
 
 
@@ -485,5 +648,10 @@ uint64 sys_link()
 */
 uint64 sys_unlink()
 {
+    char path[STR_MAXLEN + 1];
+    if (!copy_user_arg_string(0, path, (uint32)sizeof(path)))
+        return (uint64)-1;
 
+    uint32 ret = path_unlink(path);
+    return ret == 0 ? 0 : (uint64)-1;
 }
