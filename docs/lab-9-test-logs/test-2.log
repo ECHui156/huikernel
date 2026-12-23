@@ -1,0 +1,29 @@
+cpu 0 is booting!
+cpu 1 is booting!
+
+disk layout information:
+1. super block:  block[0]
+2. inode bitmap: block[1 - 2]
+3. inode region: block[3 - 1026]
+4. data bitmap:  block[1027 - 1066]
+5. data region:  block[1067 - 1311786]
+block size = 4096 Byte, total size = 5124 MB, total inode = 65536
+
+run ./test_2 test_2
+
+======== test start  ========
+
+file root: type = dir, inum = 0, nlink = 2, size = 448, offset = 0
+file ABC.txt: type = data, inum = 12, nlink = 1, size = 12390, offset = 12390
+read data = 498:ABCDEFGHIJKLMNOPQRST 499:ABCDEFGHIJKLMNOPQRST 
+directory root:
+dentry 0: inum = 0, name = .
+dentry 1: inum = 0, name = ..
+dentry 2: inum = 1, name = test_1
+dentry 3: inum = 2, name = test_2
+dentry 4: inum = 3, name = test_3
+dentry 5: inum = 4, name = test_4
+dentry 6: inum = 5, name = dev
+dentry 7: inum = 12, name = ABC.txt
+
+======== test sucess ========

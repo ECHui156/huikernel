@@ -1,0 +1,35 @@
+cpu 0 is booting!
+cpu 1 is booting!
+
+disk layout information:
+1. super block:  block[0]
+2. inode bitmap: block[1 - 2]
+3. inode region: block[3 - 1026]
+4. data bitmap:  block[1027 - 1066]
+5. data region:  block[1067 - 1311786]
+block size = 4096 Byte, total size = 5124 MB, total inode = 65536
+
+run ./test_4 test_4
+
+======== test start  ========
+
+directory dev:
+dentry 0: inum = 5, name = .
+dentry 1: inum = 0, name = ..
+dentry 2: inum = 6, name = stdin
+dentry 3: inum = 7, name = stdout
+dentry 4: inum = 8, name = stderr
+dentry 5: inum = 9, name = zero
+dentry 6: inum = 10, name = null
+dentry 7: inum = 11, name = gpt0
+0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 
+Q1: Hello
+A1: Hi, I am gpt0!
+Q2: Guess who I am
+A2: Your procid is 2 and name is test_4.
+Q3: How many free memory left
+A3: We have 909 free pages in kernel space, 31333 free pages in user space!
+Q4: Good job
+A4: Thanks for your kind words!
+
+======== test sucess ========

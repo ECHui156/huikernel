@@ -1,0 +1,41 @@
+cpu 0 is booting!
+cpu 1 is booting!
+
+disk layout information:
+1. super block:  block[0]
+2. inode bitmap: block[1 - 2]
+3. inode region: block[3 - 1026]
+4. data bitmap:  block[1027 - 1066]
+5. data region:  block[1067 - 1311786]
+block size = 4096 Byte, total size = 5124 MB, total inode = 65536
+
+run ./test_3 test_3
+
+======== test start  ========
+
+current work directory = /
+current work directory = /new_workdir
+current work directory = /new_workdir/2025_12_22/19:00
+read data = hello world!
+file hello.txt: type = data, inum = 15, nlink = 2, size = 12, offset = 12
+current work directory = /
+directory root:
+dentry 0: inum = 0, name = .
+dentry 1: inum = 0, name = ..
+dentry 2: inum = 1, name = test_1
+dentry 3: inum = 2, name = test_2
+dentry 4: inum = 3, name = test_3
+dentry 5: inum = 4, name = test_4
+dentry 6: inum = 5, name = dev
+dentry 7: inum = 12, name = new_workdir
+dentry 8: inum = 15, name = link.txt
+directory root:
+dentry 0: inum = 0, name = .
+dentry 1: inum = 0, name = ..
+dentry 2: inum = 1, name = test_1
+dentry 3: inum = 2, name = test_2
+dentry 4: inum = 3, name = test_3
+dentry 5: inum = 4, name = test_4
+dentry 6: inum = 5, name = dev
+
+======== test sucess ========

@@ -1,0 +1,25 @@
+cpu 0 is booting!
+cpu 1 is booting!
+
+disk layout information:
+1. super block:  block[0]
+2. inode bitmap: block[1 - 2]
+3. inode region: block[3 - 1026]
+4. data bitmap:  block[1027 - 1066]
+5. data region:  block[1067 - 1311786]
+block size = 4096 Byte, total size = 5124 MB, total inode = 65536
+
+run ./test_1 test_1 111 222 333
+
+======== test start  ========
+
+get 4 argument:
+arg 0 = test_1
+arg 1 = 111
+arg 2 = 222
+arg 3 = 333
+INPUT: ECNU9
+OUTPUT: ECNU9
+ERROR: ECNU9
+
+======== test sucess ========

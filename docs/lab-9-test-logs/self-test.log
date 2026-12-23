@@ -1,0 +1,39 @@
+cpu 0 is booting!
+cpu 1 is booting!
+
+disk layout information:
+1. super block:  block[0]
+2. inode bitmap: block[1 - 2]
+3. inode region: block[3 - 1026]
+4. data bitmap:  block[1027 - 1066]
+5. data region:  block[1067 - 1311786]
+block size = 4096 Byte, total size = 5124 MB, total inode = 65536
+
+run ./test_fd_full test_fd_full
+
+======== test start  ========
+
+FD_FULL_TEST_START argc=1
+stdout_ready
+ERROR: stderr_ready
+PASS initial_absent_and_stdio
+PASS fd_fill count=7 first=3 last=9
+fd_usable_ok
+PASS existing_fd_usable
+PASS dup_full_fail count=16 existing_fd_ok
+PASS open_full_create_fail
+PASS release_fd=3
+PASS open_without_create_still_fails
+PASS open_create_reused_fd=3
+PASS write_len=18
+PASS lseek_zero=0
+PASS read_len=18_content_match
+PASS cleanup_file_removed
+PASS cleanup_dup_fds
+PASS reuse_fd_after_cleanup=3
+stdout_final_ok
+ERROR: stderr_final_ok
+PASS stdout_stderr_recovered
+FD_FULL_TEST_PASS
+
+======== test sucess ========
