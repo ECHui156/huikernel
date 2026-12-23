@@ -100,6 +100,10 @@ static void device_register(uint32 index, char* name,
 	uint32(*read)(uint32, uint64, bool),
 	uint32(*write)(uint32, uint64, bool))
 {
+	assert(index < N_DEVICE, "device_register: invalid index");
+	assert(name != NULL, "device_register: name is NULL");
+
+	memset(device_table[index].name, 0, MAXLEN_FILENAME);
 	uint32 len = MIN(strlen(name), MAXLEN_FILENAME - 1);
 	memmove(device_table[index].name, name, len);
 	device_table[index].name[len] = '\0';
@@ -107,26 +111,92 @@ static void device_register(uint32 index, char* name,
 	device_table[index].write = write;
 }
 
-/* 初始化device_table */
+/* 确保绝对路径目录/dev存在且类型正确 */
+static void device_ensure_dev_dir()
+{
+	inode_t *dev = path_to_inode("/dev");
+	if (dev == NULL) {
+		dev = path_create_inode("/dev", INODE_TYPE_DIR,
+		                        INODE_MAJOR_DEFAULT, INODE_MINOR_DEFAULT);
+		assert(dev != NULL, "device_init: create /dev failed");
+		inode_put(dev);
+		return;
+	}
+
+	inode_lock(dev);
+	bool valid = (dev->disk_info.type == INODE_TYPE_DIR);
+	inode_unlock(dev);
+	inode_put(dev);
+	assert(valid, "device_init: /dev is not a directory");
+}
+
+/* 确保绝对路径设备节点存在且类型/设备号匹配 */
+static void device_ensure_node(char *path, uint16 major)
+{
+	inode_t *ip = path_to_inode(path);
+	if (ip == NULL) {
+		ip = path_create_inode(path, INODE_TYPE_DIVICE, major,
+		                       INODE_MINOR_DEFAULT);
+		assert(ip != NULL, "device_init: create device node failed");
+		inode_put(ip);
+		return;
+	}
+
+	inode_lock(ip);
+	bool valid = (ip->disk_info.type == INODE_TYPE_DIVICE &&
+	              ip->disk_info.major == major &&
+	              ip->disk_info.minor == INODE_MINOR_DEFAULT);
+	inode_unlock(ip);
+	inode_put(ip);
+	assert(valid, "device_init: existing device node mismatch");
+}
+
+/* 初始化device_table并确保/dev下设备节点存在 */
 void device_init()
 {
+	memset(device_table, 0, sizeof(device_table));
+	device_register(INODE_MAJOR_STDIN, "stdin", device_stdin_read, NULL);
+	device_register(INODE_MAJOR_STDOUT, "stdout", NULL, device_stdout_write);
+	device_register(INODE_MAJOR_STDERR, "stderr", NULL, device_stderr_write);
+	device_register(INODE_MAJOR_ZERO, "zero", device_zero_read, NULL);
+	device_register(INODE_MAJOR_NULL, "null", device_null_read, device_null_write);
+	device_register(INODE_MAJOR_GPT0, "gpt0", NULL, device_gpt0_write);
 
+	device_ensure_dev_dir();
+	device_ensure_node("/dev/stdin", INODE_MAJOR_STDIN);
+	device_ensure_node("/dev/stdout", INODE_MAJOR_STDOUT);
+	device_ensure_node("/dev/stderr", INODE_MAJOR_STDERR);
+	device_ensure_node("/dev/zero", INODE_MAJOR_ZERO);
+	device_ensure_node("/dev/null", INODE_MAJOR_NULL);
+	device_ensure_node("/dev/gpt0", INODE_MAJOR_GPT0);
 }
 
 /* 检查文件major字段的合法性 */
 bool device_open_check(uint16 major, uint32 open_mode)
 {
-
+	if (major <= INODE_MAJOR_DEFAULT || major >= N_DEVICE)
+		return false;
+	if (device_table[major].name[0] == '\0')
+		return false;
+	if ((open_mode & FILE_OPEN_READ) && device_table[major].read == NULL)
+		return false;
+	if ((open_mode & FILE_OPEN_WRITE) && device_table[major].write == NULL)
+		return false;
+	return true;
 }
 
 /* 从设备文件中读取数据 */
 uint32 device_read_data(uint16 major, uint32 len, uint64 dst, bool is_user_dst)
 {
-
+	if (!device_open_check(major, FILE_OPEN_READ))
+		return 0;
+	return device_table[major].read(len, dst, is_user_dst);
 }
 
 /* 向设备文件写入数据 */
 uint32 device_write_data(uint16 major, uint32 len, uint64 src, bool is_user_src)
 {
-
+	if (!device_open_check(major, FILE_OPEN_WRITE))
+		return 0;
+	return device_table[major].write(len, src, is_user_src);
 }

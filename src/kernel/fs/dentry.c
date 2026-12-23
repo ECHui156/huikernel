@@ -57,7 +57,40 @@ uint32 dentry_search(inode_t *ip, char *name)
 */
 uint32 dentry_search_2(inode_t *ip, uint32 inode_num, char *name)
 {
+	assert(ip != NULL, "dentry_search_2: ip is NULL");
+	assert(sleeplock_holding(&ip->slk), "dentry_search_2: slk not held");
+	assert(ip->disk_info.type == INODE_TYPE_DIR, "dentry_search_2: not dir");
+	if (name == NULL)
+		return (uint32)-1;
+	if (ip->disk_info.index[0] == 0 || ip->disk_info.size == 0)
+		return (uint32)-1;
 
+	buffer_t *buf = buffer_get(ip->disk_info.index[0]);
+	if (buf == NULL)
+		return (uint32)-1;
+
+	dentry_t *entries = (dentry_t *)buf->data;
+	uint32 result = (uint32)-1;
+	for (uint32 i = 0; i < DENTRY_PER_BLOCK; i++) {
+		if (entries[i].name[0] == '\0')
+			continue;
+		if (entries[i].inode_num != inode_num)
+			continue;
+
+		uint32 name_len = 0;
+		while (name_len < MAXLEN_FILENAME &&
+		       entries[i].name[name_len] != '\0')
+			name_len++;
+		if (name_len == MAXLEN_FILENAME)
+			name_len = MAXLEN_FILENAME - 1;
+		memmove(name, entries[i].name, name_len);
+		name[name_len] = '\0';
+		result = name_len;
+		break;
+	}
+
+	buffer_put(buf);
+	return result;
 }
 
 /*
@@ -214,7 +247,43 @@ uint32 dentry_delete(inode_t *ip, char *name)
 */
 uint32 dentry_transmit(inode_t *ip, uint64 dst, uint32 len, bool is_user_dst)
 {
+	assert(ip != NULL, "dentry_transmit: ip is NULL");
+	assert(sleeplock_holding(&ip->slk), "dentry_transmit: slk not held");
+	assert(ip->disk_info.type == INODE_TYPE_DIR, "dentry_transmit: not dir");
+	if (dst == 0 || len < (uint32)sizeof(dentry_t))
+		return 0;
+	if (ip->disk_info.index[0] == 0 || ip->disk_info.size == 0)
+		return 0;
 
+	proc_t *p = NULL;
+	if (is_user_dst) {
+		p = myproc();
+		assert(p != NULL && p->pgtbl != NULL,
+		       "dentry_transmit: no current proc");
+	}
+
+	buffer_t *buf = buffer_get(ip->disk_info.index[0]);
+	if (buf == NULL)
+		return 0;
+
+	dentry_t *entries = (dentry_t *)buf->data;
+	uint32 copied = 0;
+	for (uint32 i = 0; i < DENTRY_PER_BLOCK; i++) {
+		if (entries[i].name[0] == '\0')
+			continue;
+		if ((uint32)sizeof(dentry_t) > len - copied)
+			break;
+		if (is_user_dst)
+			uvm_copyout(p->pgtbl, dst + copied,
+			            (uint64)&entries[i], (uint32)sizeof(dentry_t));
+		else
+			memmove((void *)(dst + copied), &entries[i],
+			        (uint32)sizeof(dentry_t));
+		copied += (uint32)sizeof(dentry_t);
+	}
+
+	buffer_put(buf);
+	return copied;
 }
 
 /* 输出目录中所有有效目录项的信息 (for debug) */
@@ -294,10 +363,18 @@ static char* get_element(char *path, char *name)
 */
 static inode_t* __path_to_inode(char *path, char *name, bool find_parent_inode)
 {
-	if (path == NULL || name == NULL || path[0] != '/')
+	if (path == NULL || name == NULL || path[0] == '\0')
 		return NULL;
 
-	inode_t *cur = inode_get(ROOT_INODE);
+	inode_t *cur;
+	if (path[0] == '/') {
+		cur = inode_get(ROOT_INODE);
+	} else {
+		proc_t *p = myproc();
+		if (p == NULL || p->cwd == NULL)
+			return NULL;
+		cur = inode_dup(p->cwd);
+	}
 
 	while (1) {
 		/* 检查原始路径分量长度, 避免get_element截断后误匹配 */
@@ -342,7 +419,18 @@ static inode_t* __path_to_inode(char *path, char *name, bool find_parent_inode)
 			return NULL;
 		}
 
-		uint32 next_inode_num = dentry_search(cur, name);
+		if (strncmp(name, ".", MAXLEN_FILENAME) == 0) {
+			inode_unlock(cur);
+			path = rest;
+			continue;
+		}
+
+		uint32 next_inode_num;
+		if (strncmp(name, "..", MAXLEN_FILENAME) == 0)
+			next_inode_num = dentry_search(cur, "..");
+		else
+			next_inode_num = dentry_search(cur, name);
+
 		if (next_inode_num == INVALID_INODE_NUM ||
 		    next_inode_num >= sb.total_inodes) {
 			inode_unlock(cur);
@@ -358,7 +446,6 @@ static inode_t* __path_to_inode(char *path, char *name, bool find_parent_inode)
 		path = rest;
 	}
 }
-
 /*
 	基于path寻找inode
 	失败返回NULL
@@ -378,13 +465,142 @@ inode_t* path_to_parent_inode(char *path, char *name)
 	return __path_to_inode(path, name, true);
 }
 
+
+/* 检查路径末级名称是否可用于创建/链接/删除 */
+static bool component_name_valid(const char *name)
+{
+	if (name == NULL || name[0] == '\0')
+		return false;
+	if (strncmp(name, ".", MAXLEN_FILENAME) == 0 ||
+	    strncmp(name, "..", MAXLEN_FILENAME) == 0)
+		return false;
+
+	uint32 len = 0;
+	while (name[len] != '\0') {
+		if (len >= MAXLEN_FILENAME - 1 || name[len] == '/')
+			return false;
+		len++;
+	}
+	return true;
+}
+
+/* 判断已加锁目录是否为空, 忽略空槽以及.和.. */
+static bool directory_is_empty_locked(inode_t *ip)
+{
+	assert(ip != NULL, "directory_is_empty_locked: ip is NULL");
+	assert(sleeplock_holding(&ip->slk),
+	       "directory_is_empty_locked: slk not held");
+	assert(ip->disk_info.type == INODE_TYPE_DIR,
+	       "directory_is_empty_locked: not dir");
+
+	if (ip->disk_info.index[0] == 0)
+		return true;
+
+	buffer_t *buf = buffer_get(ip->disk_info.index[0]);
+	if (buf == NULL)
+		return false;
+
+	dentry_t *entries = (dentry_t *)buf->data;
+	bool empty = true;
+	for (uint32 i = 0; i < DENTRY_PER_BLOCK; i++) {
+		if (entries[i].name[0] == '\0')
+			continue;
+		if (strncmp(entries[i].name, ".", MAXLEN_FILENAME) == 0 ||
+		    strncmp(entries[i].name, "..", MAXLEN_FILENAME) == 0)
+			continue;
+		empty = false;
+		break;
+	}
+
+	buffer_put(buf);
+	return empty;
+}
+
 /*
 	将inode对应的完整路径填入path中(缓冲区长度为len)
 	成功返回偏移量(从path+offset开始有效), 失败返回-1
 */
 uint32 inode_to_path(inode_t *ip, char *path, uint32 len)
 {
+	if (ip == NULL || path == NULL || len == 0)
+		return (uint32)-1;
 
+	inode_t *cur = inode_dup(ip);
+	if (cur->inode_num == ROOT_INODE) {
+		inode_lock(cur);
+		bool is_dir = (cur->disk_info.type == INODE_TYPE_DIR);
+		inode_unlock(cur);
+		inode_put(cur);
+		if (!is_dir || len < 2)
+			return (uint32)-1;
+		path[len - 2] = '/';
+		path[len - 1] = '\0';
+		return len - 2;
+	}
+
+	if (len < 2) {
+		inode_put(cur);
+		return (uint32)-1;
+	}
+
+	uint32 start = len - 1;
+	path[start] = '\0';
+	uint32 max_steps = len / 2;
+	if (max_steps > sb.total_inodes)
+		max_steps = sb.total_inodes;
+	uint32 steps = 0;
+
+	while (1) {
+		inode_lock(cur);
+		if (cur->disk_info.type != INODE_TYPE_DIR) {
+			inode_unlock(cur);
+			break;
+		}
+
+		uint32 child_num = cur->inode_num;
+		uint32 parent_num = dentry_search(cur, "..");
+		inode_unlock(cur);
+
+		if (parent_num == INVALID_INODE_NUM ||
+		    parent_num >= sb.total_inodes ||
+		    parent_num == child_num)
+			break;
+
+		inode_t *parent = inode_get(parent_num);
+		inode_put(cur);
+		cur = parent;
+
+		if (++steps > max_steps)
+			break;
+
+		inode_lock(cur);
+		if (cur->disk_info.type != INODE_TYPE_DIR) {
+			inode_unlock(cur);
+			break;
+		}
+
+		char name[MAXLEN_FILENAME];
+		uint32 name_len = dentry_search_2(cur, child_num, name);
+		if (name_len == (uint32)-1 || name_len == 0 ||
+		    name_len >= MAXLEN_FILENAME || name_len + 1 > start) {
+			inode_unlock(cur);
+			break;
+		}
+
+		start -= name_len + 1;
+		path[start] = '/';
+		memmove(path + start + 1, name, name_len);
+
+		if (cur->inode_num == ROOT_INODE) {
+			inode_unlock(cur);
+			inode_put(cur);
+			return start;
+		}
+		inode_unlock(cur);
+	}
+
+	inode_put(cur);
+	return (uint32)-1;
 }
 
 /*
@@ -393,7 +609,64 @@ uint32 inode_to_path(inode_t *ip, char *path, uint32 len)
 */
 inode_t* path_create_inode(char *path, uint16 type, uint16 major, uint16 minor)
 {
+	char name[MAXLEN_FILENAME];
+	if (path == NULL || path[0] == '\0')
+		return NULL;
 
+	inode_t *parent = path_to_parent_inode(path, name);
+	if (parent == NULL)
+		return NULL;
+	if (!component_name_valid(name)) {
+		inode_put(parent);
+		return NULL;
+	}
+
+	inode_lock(parent);
+	if (parent->disk_info.type != INODE_TYPE_DIR) {
+		inode_unlock(parent);
+		inode_put(parent);
+		return NULL;
+	}
+	if (dentry_search(parent, name) != INVALID_INODE_NUM) {
+		inode_unlock(parent);
+		inode_put(parent);
+		return NULL;
+	}
+
+	inode_t *child = inode_create(type, major, minor);
+	inode_lock(child);
+
+	bool dot_created = false;
+	bool dotdot_created = false;
+	if (type == INODE_TYPE_DIR) {
+		if (dentry_create(child, child->inode_num, ".") == (uint32)-1)
+			goto fail_child;
+		dot_created = true;
+		if (dentry_create(child, parent->inode_num, "..") == (uint32)-1)
+			goto fail_child;
+		dotdot_created = true;
+	}
+
+	if (dentry_create(parent, child->inode_num, name) == (uint32)-1)
+		goto fail_child;
+
+	inode_unlock(child);
+	inode_unlock(parent);
+	inode_put(parent);
+	return child;
+
+fail_child:
+	if (dotdot_created)
+		dentry_delete(child, "..");
+	if (dot_created)
+		dentry_delete(child, ".");
+	child->disk_info.nlink = 0;
+	inode_rw(child, true);
+	inode_unlock(child);
+	inode_put(child);
+	inode_unlock(parent);
+	inode_put(parent);
+	return NULL;
 }
 
 /*
@@ -404,7 +677,60 @@ inode_t* path_create_inode(char *path, uint16 type, uint16 major, uint16 minor)
 */
 uint32 path_link(char *old_path, char *new_path)
 {
+	char name[MAXLEN_FILENAME];
+	if (old_path == NULL || old_path[0] == '\0' ||
+	    new_path == NULL || new_path[0] == '\0')
+		return (uint32)-1;
 
+	inode_t *src = path_to_inode(old_path);
+	if (src == NULL)
+		return (uint32)-1;
+
+	inode_t *parent = path_to_parent_inode(new_path, name);
+	if (parent == NULL) {
+		inode_put(src);
+		return (uint32)-1;
+	}
+	if (!component_name_valid(name)) {
+		inode_put(parent);
+		inode_put(src);
+		return (uint32)-1;
+	}
+
+	inode_lock(src);
+	if (src->disk_info.type == INODE_TYPE_DIR ||
+	    src->disk_info.nlink <= 0 || src->disk_info.nlink >= 0x7fff) {
+		inode_unlock(src);
+		inode_put(parent);
+		inode_put(src);
+		return (uint32)-1;
+	}
+	src->disk_info.nlink++;
+	inode_rw(src, true);
+	uint32 src_num = src->inode_num;
+	inode_unlock(src);
+
+	bool linked = false;
+	inode_lock(parent);
+	if (parent->disk_info.type == INODE_TYPE_DIR &&
+	    dentry_search(parent, name) == INVALID_INODE_NUM) {
+		if (dentry_create(parent, src_num, name) != (uint32)-1)
+			linked = true;
+	}
+	inode_unlock(parent);
+
+	if (!linked) {
+		inode_lock(src);
+		if (src->disk_info.nlink > 0) {
+			src->disk_info.nlink--;
+			inode_rw(src, true);
+		}
+		inode_unlock(src);
+	}
+
+	inode_put(parent);
+	inode_put(src);
+	return linked ? 0 : (uint32)-1;
 }
 
 /*
@@ -413,5 +739,56 @@ uint32 path_link(char *old_path, char *new_path)
 */
 uint32 path_unlink(char *path)
 {
+	char name[MAXLEN_FILENAME];
+	if (path == NULL || path[0] == '\0')
+		return (uint32)-1;
 
+	inode_t *parent = path_to_parent_inode(path, name);
+	if (parent == NULL)
+		return (uint32)-1;
+	if (!component_name_valid(name)) {
+		inode_put(parent);
+		return (uint32)-1;
+	}
+
+	inode_lock(parent);
+	if (parent->disk_info.type != INODE_TYPE_DIR) {
+		inode_unlock(parent);
+		inode_put(parent);
+		return (uint32)-1;
+	}
+
+	uint32 target_num = dentry_search(parent, name);
+	if (target_num == INVALID_INODE_NUM ||
+	    target_num >= sb.total_inodes ||
+	    target_num == ROOT_INODE ||
+	    target_num == parent->inode_num) {
+		inode_unlock(parent);
+		inode_put(parent);
+		return (uint32)-1;
+	}
+
+	inode_t *target = inode_get(target_num);
+	inode_lock(target);
+	bool ok = true;
+	if (target->disk_info.type == INODE_TYPE_DIR)
+		ok = directory_is_empty_locked(target);
+	if (ok && target->disk_info.nlink <= 0)
+		ok = false;
+
+	if (ok) {
+		uint32 deleted = dentry_delete(parent, name);
+		if (deleted != target_num) {
+			ok = false;
+		} else {
+			target->disk_info.nlink--;
+			inode_rw(target, true);
+		}
+	}
+
+	inode_unlock(target);
+	inode_unlock(parent);
+	inode_put(target);
+	inode_put(parent);
+	return ok ? 0 : (uint32)-1;
 }

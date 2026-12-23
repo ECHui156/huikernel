@@ -90,5 +90,19 @@ void pmem_free(uint64 page, bool in_kernel)
 // 获取可用内存信息
 void pmem_stat(uint32 *free_pages_in_kernel, uint32 *free_pages_in_user)
 {
+    uint32 kern_free;
+    uint32 user_free;
 
+    spinlock_acquire(&kern_region.lk);
+    kern_free = kern_region.allocable;
+    spinlock_release(&kern_region.lk);
+
+    spinlock_acquire(&user_region.lk);
+    user_free = user_region.allocable;
+    spinlock_release(&user_region.lk);
+
+    if (free_pages_in_kernel != NULL)
+        *free_pages_in_kernel = kern_free;
+    if (free_pages_in_user != NULL)
+        *free_pages_in_user = user_free;
 }

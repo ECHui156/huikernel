@@ -5,10 +5,11 @@ super_block_t sb; /* 超级块 */
 file_t file_table[N_FILE]; // 文件资源池
 spinlock_t lk_file_table; // 保护它的锁
 
-/* 初始化file_table */
+/* 初始化file_table (依赖后续阶段接通file操作) */
 void file_init()
 {
-
+	memset(file_table, 0, sizeof(file_table));
+	spinlock_init(&lk_file_table, "file_table");
 }
 
 /* 从file_table中获取1个空闲file */
@@ -97,4 +98,6 @@ void fs_init()
 	sb_print();
 
 	inode_init();
+	file_init();
+	device_init();
 }
