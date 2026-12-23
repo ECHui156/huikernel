@@ -181,8 +181,9 @@ uint64 sys_getpid()
     return (uint64)myproc()->pid;
 }
 
-/* 检查用户地址区间是否已映射且可读, 避免复制函数对非法地址 assert */
-static bool user_range_readable(pgtbl_t pgtbl, uint64 addr, uint64 len)
+/* 检查用户地址区间是否已映射且满足指定权限, 避免复制函数对非法地址 assert */
+static bool user_range_accessible(pgtbl_t pgtbl, uint64 addr, uint64 len,
+                                  int required_perm)
 {
     if (pgtbl == NULL || len == 0 || addr >= VA_MAX || len > VA_MAX - addr)
         return false;
@@ -191,13 +192,20 @@ static bool user_range_readable(pgtbl_t pgtbl, uint64 addr, uint64 len)
     if (end < addr)
         return false;
 
+    uint64 need = (uint64)required_perm;
     for (uint64 va = ALIGN_DOWN(addr, PGSIZE); va < end; va += PGSIZE) {
         pte_t *pte = vm_getpte(pgtbl, va, false);
         if (pte == NULL || (*pte & PTE_V) == 0 || PTE_CHECK(*pte) ||
-            (*pte & PTE_U) == 0 || (*pte & PTE_R) == 0)
+            (*pte & PTE_U) == 0 || (*pte & need) != need)
             return false;
     }
     return true;
+}
+
+/* 检查用户地址区间是否已映射且可读 */
+static bool user_range_readable(pgtbl_t pgtbl, uint64 addr, uint64 len)
+{
+    return user_range_accessible(pgtbl, addr, len, PTE_R);
 }
 
 /* 从旧用户页表复制容量内有 NUL 的有界字符串 */
@@ -343,10 +351,17 @@ uint64 sys_read()
     uint32 len;
     uint64 addr;
 
+    arg_uint32(1, &len);
+    if (len == 0)
+        return 0;
     if (arg_fd(0, NULL, &file) < 0)
         return 0;
-    arg_uint32(1, &len);
     arg_uint64(2, &addr);
+
+    proc_t *p = myproc();
+    if (p == NULL || p->pgtbl == NULL ||
+        !user_range_accessible(p->pgtbl, addr, len, PTE_W))
+        return 0;
     return (uint64)file_read(file, len, addr, true);
 }
 
@@ -363,10 +378,17 @@ uint64 sys_write()
     uint32 len;
     uint64 addr;
 
+    arg_uint32(1, &len);
+    if (len == 0)
+        return 0;
     if (arg_fd(0, NULL, &file) < 0)
         return 0;
-    arg_uint32(1, &len);
     arg_uint64(2, &addr);
+
+    proc_t *p = myproc();
+    if (p == NULL || p->pgtbl == NULL ||
+        !user_range_accessible(p->pgtbl, addr, len, PTE_R))
+        return 0;
     return (uint64)file_write(file, len, addr, true);
 }
 

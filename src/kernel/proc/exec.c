@@ -164,6 +164,17 @@ int proc_exec(char *path, char **argv)
 	if (new_heap_top == (uint64)-1)
 		goto fail_pgtbl;
 
+	// 检查入口地址位于有效加载范围内且指向用户可执行页面
+	if (new_heap_top <= USER_BASE || eh.entry < USER_BASE ||
+	    eh.entry >= new_heap_top || eh.entry >= VA_MAX)
+		goto fail_pgtbl;
+
+	pte_t *entry_pte = vm_getpte(new_pgtbl, eh.entry, false);
+	if (entry_pte == NULL || (*entry_pte & PTE_V) == 0 ||
+	    PTE_CHECK(*entry_pte) || (*entry_pte & PTE_U) == 0 ||
+	    (*entry_pte & PTE_X) == 0)
+		goto fail_pgtbl;
+
 	int argc = 0;
 	uint64 new_sp = prepare_stack(new_pgtbl, argv, &argc);
 	if (new_sp == (uint64)-1)

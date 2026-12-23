@@ -1154,6 +1154,35 @@
   - 清理与状态：工作区执行 `make -s clean` 清除 `target/` 与生成的 `src/user/initcode.h`；临时副本、临时测试文件与辅助脚本已清理（串口日志仅作为 `/tmp` 证据保留）；`git -c core.whitespace=cr-at-eol diff --check` 通过；最终 `git status --short` 仅包含本阶段 5 个源码文件与 `docs/ai-usage.md`；未运行官方 `test_2`/`test_3`/`test_4`（依赖阶段 4 系统调用），未提交或推送。
 - **关联**：本记录 `AI-20261223-15`；相关记录 `AI-20261223-14`、`AI-20261223-13`；分支 `lab-9`；起点提交 `7d9b052`；文件 `src/kernel/proc/exec.c`、`src/kernel/proc/proc.c`、`src/kernel/proc/method.h`、`src/kernel/syscall/sysfunc.c`、`src/kernel/syscall/syscall.c`、`docs/ai-usage.md`；本轮尚未创建提交。
 
+### AI-20261223-16 · 2026-12-23 · 修复阶段 3 ELF 入口校验与 sys_read/sys_write 用户缓冲区检查
+
+- **版本与范围**：`lab-9` 分支，基线提交 `962e73a`；仅修改 `src/kernel/proc/exec.c` 与 `src/kernel/syscall/sysfunc.c`，并追加本记录；未修改官方测试、用户程序、Makefile、`前置Spec.md` 或其他无关代码，未实现阶段 4 其他系统调用。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求在阶段 3 实现上做两处健壮性修复：一、在 `proc_exec()` 的 `prepare_heap()` 成功后、提交新地址空间之前检查 ELF 入口地址位于 `[USER_BASE, new_heap_top)` 且小于 `VA_MAX`，`new_heap_top <= USER_BASE` 时拒绝，使用 `vm_getpte(..., false)` 检查页表项非空、有效叶子且同时具有 `PTE_V`、`PTE_U`、`PTE_X`，失败走 `fail_pgtbl` 并返回 `-1`，不改写 `prepare_heap`/`prepare_stack`/`load_segment`，不要求入口页可写；二、将 `user_range_readable()` 重构为通用 `user_range_accessible(pgtbl, addr, len, required_perm)`，保留 `user_range_readable()` 包装供 `sys_exec` 使用，`sys_read` 校验目标缓冲区具有 `PTE_W`，`sys_write` 校验源缓冲区具有 `PTE_R`，零长度直接返回 0，非法 fd/地址/权限不足返回 0 且不推进 offset、不执行实际读写；要求临时副本验证官方 `test_1`、坏入口、内存页统计、各类缓冲区失败与跨页合法读写；不自动提交或推送。
+- **AI 成果**：
+  - `src/kernel/proc/exec.c:167-176`：在 `new_heap_top` 失败判断之后、`prepare_stack` 之前增加入口校验：若 `new_heap_top <= USER_BASE || eh.entry < USER_BASE || eh.entry >= new_heap_top || eh.entry >= VA_MAX` 则 `goto fail_pgtbl`；随后调用 `vm_getpte(new_pgtbl, eh.entry, false)`，检查页表项非 NULL、`PTE_V`、`!PTE_CHECK(*entry_pte)`（叶子）、`PTE_U`、`PTE_X`，任一不满足跳转 `fail_pgtbl`，复用现有 `uvm_destroy_pgtbl(new_pgtbl)` 清理分支，不重复释放 trapframe，旧进程资源保持不变。
+  - `src/kernel/syscall/sysfunc.c:184-209`：将原 `user_range_readable` 重构为 `user_range_accessible(pgtbl_t pgtbl, uint64 addr, uint64 len, int required_perm)`。检查页表非空、`len != 0`、`addr < VA_MAX` 且 `len > VA_MAX - addr` 防溢出，以及 `end < addr`；从 `ALIGN_DOWN(addr, PGSIZE)` 开始逐页取 `vm_getpte(..., false)`，要求 PTE 非 NULL、`PTE_V`、叶子节点、`PTE_U` 且 `(*pte & need) == need`。保留 `user_range_readable` 作为 `user_range_accessible(..., PTE_R)` 包装，`sys_exec` 复制逻辑不变。
+  - `src/kernel/syscall/sysfunc.c:348,375`：`sys_read`/`sys_write` 先读取 `len`，`len == 0` 直接返回 0；再由 `arg_fd` 校验 fd，读取 `addr` 后，`sys_read` 用 `user_range_accessible(p->pgtbl, addr, len, PTE_W)` 校验目标缓冲区，`sys_write` 用 `user_range_accessible(p->pgtbl, addr, len, PTE_R)` 校验源缓冲区；校验失败返回 0，成功才调用 `file_read`/`file_write`，因此失败路径不进入底层复制、不推进文件 offset、不执行设备或文件读写；未修改 `uvm_copyin`/`uvm_copyout` 原有语义。
+- **人工处置**：按用户指定范围实施两处修复；未改写教师 helper；保留 `sys_exec` 参数复制安全逻辑；未提前实现阶段 4 系统调用；未提交或推送。
+- **验证**：
+  - 严格目标编译：`make -s target/kernel/proc/exec.o` 返回 0，无告警。
+  - 默认构建检查：`make -s clean && make -s build` 返回 2，12 条错误仍全部来自阶段 4 未实现的 `sysfunc.c` 存根（`sys_open`、`sys_close`、`sys_lseek`、`sys_dup`、`sys_fstat`、`sys_get_dentries`、`sys_mkdir`、`sys_chdir`、`sys_print_cwd`、`sys_link`、`sys_unlink` 的 `-Werror=return-type`，以及 `alloc_fd` 未使用 `-Werror=unused-function`），本轮新增代码无错误。
+  - `sysfunc.c` 诊断编译：`make -s target/kernel/syscall/sysfunc.o CC='riscv64-linux-gnu-gcc -Wno-error=return-type -Wno-error=unused-function'` 返回 0，12 条警告逐条对应上述阶段 4 存根，本轮 `user_range_accessible`/`sys_read`/`sys_write` 无告警。
+  - 临时副本 `/tmp/huikernel-lab9-stage3fix.TEYbC1` 中执行 `make -s build CC='riscv64-linux-gnu-gcc -Wno-error=return-type -Wno-error=unused-function'` 成功（12 条阶段 4 警告）。官方 `test_1` 双核运行（`make -s run CC='...'`，Makefile 默认 `CPUNUM=2`），在 `INPUT: ` 后输入 `ECNU9`，实际串口输出保存于 `/tmp/stage3fix_test1_serial.log`；结果仍为 `get 4 argument:`、`arg 0 = test_1`、`arg 1 = 111`、`arg 2 = 222`、`arg 3 = 333`、`INPUT: ECNU9`、`OUTPUT: ECNU9`、`ERROR: ECNU9`、`======== test sucess ========`，argc/argv、输入输出与退出状态正确。
+  - 额外临时测试（仅在临时副本）：新增临时 `src/user/test_bufcheck.c`，临时修改副本 `initcode.c` 路径为 `./test_bufcheck`；从临时 `test_1.elf` 复制并仅修改 ELF 头部入口偏移 24～31 字节生成 `bad_unmapped.elf`（入口 `0x3000`，超出 `new_heap_top=0x20bf`）与 `bad_noexec.elf`（入口 `0x2000`，位于数据页且无 `PTE_X`），手动以这些 ELF 重新运行 `mkfs` 生成临时镜像；并在临时副本 `proc.c` 的 `pid==1` 首进程进入用户态前插入临时统计：预热一次后连续 16 轮分别调用 `proc_exec("/bad_unmapped")` 与 `proc_exec("/bad_noexec")`。临时测试 ELF 通过 `strip` 缩小以满足 `mkfs` 直接块上限，未修改正式文件。实际串口输出保存于 `/tmp/stage3fix_extra_serial.log`：
+    ```text
+    EXEC_ENTRY_FAIL_PAGES before=(914,31340) warm=(914,31334) after=(914,31334)
+    EXEC_BAD_ENTRY_FAIL_PASS
+    BUFFER_FAIL_CASES_PASS
+    abcdefghijkl
+    BUFFER_LEGAL_CROSS_PASS
+    BUFFER_CHECK_TEST_PASS
+    ======== test sucess ========
+    ```
+    说明与核对：`before -> warm` 用户空闲页减少 6 页，来自首次读取两个临时 ELF 磁盘块时 buffer cache 分配的数据页（`src/kernel/fs/buf.c` 使用 `pmem_alloc(false)`）；预热后连续 16 轮共 32 次失败 `proc_exec` 前后 `(kern,user)=(914,31334)` 完全不变，无持续下降。用户态测试中 `sys_exec("/bad_unmapped")` 与 `sys_exec("/bad_noexec")` 均返回 `-1` 且局部/全局变量、argv 保持可用，随后继续执行输出 `EXEC_BAD_ENTRY_FAIL_PASS`。`BUFFER_FAIL_CASES_PASS` 覆盖：零长度读写（含非法 fd、非法地址、合法缓冲区）返回 0；非法 fd 非零长度读写返回 0；`sys_read` 向只读代码页 `0x1000` 写返回 0；`sys_write` 从未映射地址 `0x20000000` 读返回 0；从两页 mmap 映射末尾跨入未映射页的读写均返回 0；地址 `0xFFFFFFFFFFFFFFFF` 及 `VA_MAX - 8` 长度 16 溢出检查返回 0；失败读未阻塞 stdin、失败写无额外串口输出。合法跨页写从 `MMAP_BEGIN + PGSIZE - 5` 写入 13 字节输出 `abcdefghijkl\n`；合法跨页读从 `MMAP_BEGIN + PGSIZE - 4` 接收输入 `0123456789AB\n`（串口回显 `0123456789AB`）并校验跨两页内容与返回值 13，输出 `BUFFER_LEGAL_CROSS_PASS` 与 `BUFFER_CHECK_TEST_PASS`，父进程 `wait` 成功打印 `test sucess`。失败路径不推进 offset 由源码顺序（校验位于 `file_read`/`file_write` 调用之前）静态核对；阶段 4 `sys_open`/`sys_fstat` 尚未实现，未在用户态直接验证普通文件 offset 数值。
+  - 清理与状态：主工作区已执行 `make -s clean` 清除 `target/` 与生成文件；临时副本、临时测试文件、patched ELF、辅助脚本与构建日志已清理，串口原始日志保留于 `/tmp/stage3fix_test1_serial.log`、`/tmp/stage3fix_extra_serial.log`；`git -c core.whitespace=cr-at-eol diff --check` 通过；`git status --short` 仅 `src/kernel/proc/exec.c`、`src/kernel/syscall/sysfunc.c` 与 `docs/ai-usage.md`；未提交或推送。
+- **关联**：本记录 `AI-20261223-16`；相关记录 `AI-20261223-15`、`AI-20261223-14`；分支 `lab-9`；基线提交 `962e73a`；文件 `src/kernel/proc/exec.c`、`src/kernel/syscall/sysfunc.c`、`docs/ai-usage.md`；本轮尚未创建提交。
+
 ### 记录 N：<任务名称>
 
 - **日期**：
