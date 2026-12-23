@@ -66,6 +66,7 @@
 | 2026-12-23 | 撰写 Lab8 完整实验报告 | `docs/lab-8.md`、`docs/ai-usage.md` | 依据 Lab8 实际源码、提交历史、前置 Spec、Lab7 报告结构及已完成测试日志/截图撰写 15 节完整实验报告；仅完善报告与 AI 记录，不改源码、不重跑测试、不提交推送 | 创建 `docs/lab-8.md`（662 行）：涵盖实验目标、环境、来源划分、原理设计、磁盘/mkfs、inode 生命周期与锁、三级索引读写、目录项、路径解析、初始化衔接、三项修复对比、官方/自主测试分析、总结与 AI 使用记录 | 已生成报告草稿并更新台账，等待人工审查；未修改任何内核源码、官方测试、日志、截图或构建配置；未执行 git add/commit/push | 对照 `docs/lab-7.md` 章节风格，引用源码当前实现、提交 `4097cec` 与 `0e35948` 差异、四组官方日志、自主测试日志及五张真实截图；未虚构额外测试或环境数据 |
 | 2026-12-23 | 完成 Lab8 正式提交材料整理与最终一致性检查 | `docs/lab-8需提交文件/`、`docs/ai-usage.md` | 对照教师 Lab8 提交模板与 Lab7 组织形式，补齐前置Spec副本、单人提交模板、prompts.md、reflection.md，核对截图/自测文档/报告/日志/台账一致性；不修改内核源码、不重跑测试、不提交推送 | 原样复制根 `前置Spec.md`（`cmp` 一致）；填写单成员惠子谋分工并勾选已核验项目；编写 4 节 prompts 摘要和以 inode 并发编号复用竞争为主题的 reflection；检查 10 项必交文件、PNG 尺寸、链接、占位符与临时产物 | 已整理并完成静态一致性检查，等待人工确认；正式源码/测试未修改；未执行 git add/commit/push | 必交 10 文件存在且非空；`前置Spec.md` 与根目录 `cmp` 一致；五张 PNG 为有效 RGB PNG；`self-test.md` 图片链接合理；无错误标题/模板占位符；工作区未见磁盘镜像、编译产物或临时测试文件；`git -c core.whitespace=cr-at-eol diff --check` 通过 |
 | 2026-12-23 | 对 Lab8 报告、提交材料与 AI 记录进行最后准确性修订 | `docs/lab-8.md`、`docs/lab-8需提交文件/{prompts.md,reflection.md,tests/self-test.md}`、`docs/ai-usage.md` | 按用户复核意见修正官方测试2的读取位置分析、自主测试笔误与状态描述、inode 缓存重载和 buffer cache 结论、Mermaid 流程图、原理性伪代码标注、跨块验证范围、提交编号称谓及 ChatGPT 对话端使用披露；不修改源码、测试、日志、图片或重复跑测试 | 完成报告/提交文档最小修订：测试2小读取与末尾8字节块内定位、自测 reload 状态改写、统一缓存重载表述并说明未清空 buffer cache 不能证明实际磁盘 I/O、重写三级索引 Mermaid、说明 `buf_of()` 为原理性伪代码、补充 ChatGPT 对话端披露、移除“最新提交/草稿”等失效状态词 | 已按任务约束完成文档修订并记录；未确认的人工审查不标为已完成；未修改内核源码、测试、日志、图片，未执行 git add/commit/push | 核对计算：4804 位于逻辑块1偏移708～747，174,939,992 位于逻辑块42,709偏移3928～3935；`prompts.md`/`reflection.md`/`self-test.md` 状态与编号统一；必交10文件存在、`前置Spec.md` 与根目录 `cmp` 一致、图片链接有效；本机无 Mermaid CLI/解析器，已做括号/引号平衡与逐图人工语法检查；`git diff --check` 通过；未重跑测试 |
+| 2026-12-23 | 合入教师 Lab9 骨架：分类恢复本地实现并精确合并 Lab9 增量 | `README.md`、`Makefile`、`src/loader/`、`src/kernel/fs/{dentry.c,fs.c,method.h,type.h,device.c}`、`src/kernel/lib/{console.c,print.c,uart.c,method.h,type.h}`、`src/kernel/mem/{method.h,pmem.c,uvm.c}`、`src/kernel/proc/{type.h,exec.c}`、`src/kernel/syscall/{syscall.c,sysfunc.c,method.h,type.h}`、`src/mkfs/mkfs.c`、`src/user/`、`docs/ai-usage.md` 等 | 以 Git 合并专家角色先读取 README、Git 历史、教师 `other/lab9` 与本地 `lab-8` 差异并输出分析报告；将 64 个变更路径分为 12 个纯新增、21 个类别 1、17 个类别 3、14 个类别 2（另处理 `kernel.ld` 到 `src/loader/kernel.ld` 的迁移），执行恢复与精确增量合并并追加台账；保留教师 Lab9 TODO 骨架，不实现功能阶段 | 读取 `README.md` 与 `other/lab8`→`other/lab9` 差异，识别 Lab9 核心为 file/device/路径链接、进程 `open_file/cwd`、`exec` ELF、console 行缓冲和系统调用 9–22；用 `git checkout HEAD --` 恢复 21 个被骨架覆盖的本地文件；保留 17 个教师 Lab9 非骨架更新/接口文件及 12 个新增文件；对 14 个类别 2 文件保留本地 Lab1–8 实现并补入 Lab9 声明、类型、TODO 存根与适配（`uvm_heap_grow` 的 `flag` 权限、`sys_brk` 传参、`cons_init`/`cons_edit`、`pmem_stat` 存根、`file_*`/dentry 新存根、系统调用表与 `arg_fd`、`mkfs` 多参数打包）；保留 `uint64 uvm_mmap`、`heap_base`、本地 IER 位定义及 `off_t` 修复；将根 `kernel.ld` 迁移清理到 `src/loader/kernel.ld` | 已按用户分类完成恢复与增量合并，等待人工审查；未实现 Lab9 TODO 功能，未提交或推送；类别 2 合并结果位于工作区并保持逐文件原有 CRLF/LF 行尾 | 类别 1 的 21 个文件与 HEAD 一致；类别 3/新增与教师 `other/lab9` 内容一致；`git -c core.whitespace=cr-at-eol diff --check` 通过；默认 `make -s build` 因教师 Lab9 TODO 空函数触发 `-Werror=return-type`/`-Werror=unused-function` 未通过；降级这两类告警的诊断构建 `make -s build CC=...` 输出 `make success!` 并生成镜像，随后 `make -s clean` 清理产物；未运行 QEMU/官方测试/自主测试 |
 
 ## 4. 单次协作详细记录模板
 
@@ -952,6 +953,25 @@
   - Mermaid：本机无 `mmdc`/Mermaid CLI 或 Node 解析器，已对所有图检查节点/边标签引号与括号平衡并人工核查流程；未删除任何既有流程图；`locate_or_add_block` 流程图按源码区分已有映射返回、索引块/数据块按需分配、失败回滚、索引项写回和成功返回。
   - 链接与材料：必交 10 个文件存在且非空；`前置Spec.md` 与根目录 `cmp` 一致；报告及 `self-test.md` 的 Markdown 图片链接有效；五张 PNG 未修改；`git diff --name-only` 仅包含本轮文档文件，未改 `src/`、Makefile、日志、图片；`git -c core.whitespace=cr-at-eol diff --check` 通过；本轮未运行 QEMU 或测试。
 - **关联**：本记录 `AI-20261223-07`；相关记录 `AI-20261223-06`、`AI-20261223-05`、`AI-20261223-04`、`AI-20261222-17`；分支 `lab-8`；代码基准 `4097cec`；文件 `docs/lab-8.md`、`docs/lab-8需提交文件/{prompts.md,reflection.md,tests/self-test.md}`、`docs/ai-usage.md`；本轮尚未创建提交。
+
+
+### AI-20261223-08 · 2026-12-23 · 合入教师 Lab9 骨架并保留本地 Lab1–8 实现
+
+- **版本与范围**：`lab-9` 分支（本地基线 `5dd827d`，教师参考 `other/lab8`→`other/lab9`）；本轮仅做教师 Lab9 文件分类、恢复与增量合并及台账记录，不实现 Lab9 TODO 功能。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求作为 Git 代码合并专家，先分析 README、Git 历史和教师 lab9 拉取内容，将修改文件分为纯新增、类别 1（完全恢复本地）、类别 2（本地实现 + 精确增量合并）、类别 3（接受教师版本），先输出分析报告，再执行终端操作和代码修改；第二轮用户明确要求“按上述分类执行恢复与增量合并，并将本次对话记录在ai-usage.md”。真实提示要点包括“对于纯粹新增的文件，保留”“本地 + 精确增量合并”“先不要直接修改文件。先输出一份分析报告”。
+- **AI 成果**：
+  - 读取根 `README.md`、`git status`、`git branch -a`、`git log --all`、`other/lab8`/`other/lab9` 差异和本地 `HEAD` 差异，确认 Lab9 新增任务为 file/device/路径链接、进程 `open_file/cwd`、`proc_exec` ELF、console 行缓冲及系统调用 9–22；识别教师 Lab9 相对 Lab8 的新增/变更文件和大量 TODO 骨架覆盖。
+  - 分类并执行：12 个纯新增文件保留；21 个类别 1 文件用 `git checkout HEAD --` 恢复本地 Lab1–8 实现；17 个类别 3 文件（含新版 `前置Spec.md`、`README.md`、`Makefile`、参考图、`type.h`/`method.h`、用户测试接口等）保留教师 Lab9 版本；14 个类别 2 文件保留本地实现并精确补入 Lab9 增量。
+  - 类别 2 合并包括：`fs/dentry.c` 补 6 个 Lab9 TODO 存根；`fs/fs.c` 补 `file_table`/`file_*` 存根并保留本地 `fs_init`；`fs/method.h`、`lib/method.h`、`lib/type.h` 保留本地声明并补 Lab9 声明/console 类型；`lib/print.c` 在 `print_init` 补 `cons_init()`；`lib/uart.c` 保留本地中断/打印锁逻辑并改用 `cons_edit(c)`；`mem/pmem.c` 补 `pmem_stat` 存根；`mem/method.h` 与 `mem/uvm.c` 为 `uvm_heap_grow` 增加并使用 `int flag` 权限（保留 `PTE_U`），`sys_brk` 传入 `PTE_R | PTE_W`；`proc/type.h` 保留本地 `arch/type.h` 与 `heap_base`，补 `cwd`/`open_file`/ELF 类型；`syscall/syscall.c` 重建新系统调用表并补 `arg_fd`；`syscall/sysfunc.c` 保留共享系统调用实现、补 Lab9 新存根；`mkfs/mkfs.c` 采用 Lab9 多参数打包逻辑并保留 `off_t` 修复。
+  - 将根目录 `kernel.ld` 迁移清理到 `src/loader/kernel.ld`；保持 CRLF 文件行尾，`print.c`/`pmem.c` 恢复原有 LF；清理新增行尾空白。
+  - `docs/ai-usage.md`：追加本记录及汇总表行。
+- **人工处置**：已按用户分类完成恢复与增量合并；未擅自实现 Lab9 TODO 功能，未修改教师新测试断言，未执行 `git commit` 或 `git push`；合并结果等待人工确认。
+- **验证**：
+  - `git status --short`、`git diff --stat` 核对分类结果和修改范围；`git -c core.whitespace=cr-at-eol diff --check` 通过。
+  - 默认 `make -s build` 失败：报错集中在教师 Lab9 TODO 空函数的 `-Werror=return-type`（如 `dentry_search_2`、`file_alloc`、`proc_exec` 等）；随后以 `make -s build CC='riscv64-linux-gnu-gcc -Wno-error=return-type -Wno-error=unused-function'` 做诊断构建，输出 `make success!` 并生成用户 ELF、内核 ELF 和 `disk.img`，说明合入接口/类型无其他编译链接错误；之后执行 `make -s clean` 清理构建产物。
+  - 未运行 QEMU、官方测试或自主测试；Lab9 TODO 存根和完整功能待后续实现验证。
+- **关联**：本记录 `AI-20261223-08`；相关记录 `AI-20261223-07`、`AI-20261223-06`、`AI-20261222-17`；分支 `lab-9`；本地基线 `5dd827d`；教师参考 `other/lab8`、`other/lab9`；文件 `docs/ai-usage.md` 及本轮合并的源码/配置/文档；本轮尚未创建提交。
 
 ### 记录 N：<任务名称>
 

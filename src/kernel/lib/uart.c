@@ -92,24 +92,7 @@ void uart_intr(void)
 		if (c == -1)
 			break;
 
-		if (c == '\r' || c == '\n')
-		{
-			// 回车/换行: 回到行首并换到下一行
-			uart_putc_sync('\r');
-			uart_putc_sync('\n');
-		}
-		else if (c == '\b' || c == 0x7f)
-		{
-			// Backspace/DEL: 退格, 用空格覆盖原字符, 再退格
-			uart_putc_sync('\b');
-			uart_putc_sync(' ');
-			uart_putc_sync('\b');
-		}
-		else
-		{
-			// 普通字符直接回显
-			uart_putc_sync(c);
-		}
+		cons_edit(c);
 	}
 
 	print_unlock();

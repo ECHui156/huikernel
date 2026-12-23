@@ -1,16 +1,16 @@
-# Lab8 前置 Spec（学生版，C 框架）
+# Lab9 前置 Spec（学生版，C 框架）
 
 本文件供两人小组与 AI 共同使用。先读本分支 `README.md` 和课堂讲义，再读第 1、2 节；只填写第 3 节的 D1–D3，按第 6 节分阶段实现，按第 4、5 节验收。提交材料仍以 `Spec提交模板.md` 为准，不增加提交项。
 
 ## 1. 实验目标
 
-在 Lab7 的 block 管理之上，用 inode 组织一个文件的多块数据，并用 dentry 与绝对路径组织层次化目录。你将让 AI 实现当前分支 TODO，但需要先说明：逻辑块如何映射到物理块、inode 如何安全地生灭、路径查找如何从名字走到目标 inode。
+在已有进程、内存和文件系统之上建立用户可见的文件操作，并实现 `exec` 装载 ELF 程序。你将用 AI 完成当前分支 TODO，但必须先明确：file 与 inode 的不同生命周期、路径/链接操作何时改变资源归属、`exec` 如何以“先建新地址空间、再替换旧地址空间”的方式避免进程半更新。
 
-本实验不要求实现完整的 `open/read/write` 文件接口、设备文件或 ELF 执行；这些属于 Lab9。
+本实验规模较大。按第 6 节完成“前序与接口准备 → 路径与设备 → 文件与进程资源 → exec 与用户入口 → 全部系统调用联调”。不要以一个提示词要求 AI 一次完成全部工作；前几个阶段不具备独立运行全部官方测试的条件。
 
-**开始本实验前：**老师分支仍保留前序实验的空函数。先把本组已经验收通过的 Lab7 代码合入当前分支并回归 Lab7 关键测试；确认磁盘、buffer cache 和 bitmap 正常后，再让 AI 只处理 Lab8 新增任务。不要让 inode/path 的错误与底层 block 错误混在一起调试。
+**开始本实验前：**老师分支仍保留前序实验的空函数。先把本组已经验收通过的 Lab8 代码合入当前分支并回归 Lab8 关键测试；确认 inode、dentry 和路径解析正常后，再让 AI 只处理 Lab9 新增任务。Lab9 不应成为一次性重做 Lab4–8 的综合补交。
 
-**继承接口提醒：**合入前序代码时，定义与声明必须一起保留；尤其 Lab5 已把 `uvm_mmap` 的定义和 `mem/method.h` 声明同步改为 `uint64`，不要被当前分支保留的旧 `void` 骨架覆盖。同时保留 Lab5 起记录的不可收缩初始堆顶（如 `heap_base`）：它依据实际镜像与保留映射建立，不能仅凭可变 `heap_top` 推断；fork 继承该边界。
+**继承接口提醒：**合入前序代码时，定义与声明必须一起保留；尤其 Lab5 已把 `uvm_mmap` 的定义和 `mem/method.h` 声明同步改为 `uint64`，不要被当前分支保留的旧 `void` 骨架覆盖。同时保留 Lab5 起记录的不可收缩初始堆顶（如 `heap_base`）：它依据实际镜像与保留映射建立，不能仅凭可变 `heap_top` 推断；fork 继承该边界。成功 exec 时应依据新镜像重新建立该边界，失败时保留旧值。
 
 ## 2. 已有框架与不可改变的事实
 
@@ -18,127 +18,134 @@
 
 | 文件 | 接口/对象 |
 |---|---|
-| `fs/inode.c` | inode cache、`inode_get/create/dup/lock/unlock/put/delete`、数据读写 |
-| `fs/dentry.c` | `dentry_search/create/delete`、`path_to_inode`、`path_to_parent_inode` |
-| `fs/fs.c` | 文件系统初始化与旧 README 的四组测试入口 |
-| `fs/type.h` | inode 的直接/一级间接/二级间接索引、`inode_disk_t`、`dentry_t` |
-| Lab7 的 buffer/bitmap | inode 与数据 block 的读写、申请和释放基础 |
+| `fs/fs.c` | `file_init/alloc/open/close/read/write/lseek/dup/get_stat` |
+| `fs/device.c` | `/dev/stdin`、`stdout`、`stderr`、`zero`、`null`、`gpt0` 的初始化、权限与读写分发 |
+| `fs/dentry.c` | 路径创建、硬链接、解除链接、绝对/相对路径辅助函数 |
+| `proc/proc.c` | `open_file`、`cwd` 的初始化、fork 继承与释放 |
+| `proc/exec.c` | `proc_exec(path, argv)`；`load_segment`、`prepare_heap`、`prepare_stack` 已提供 |
+| `syscall/sysfunc.c` | `exec/open/close/read/write/lseek/dup/fstat/get_dentries/mkdir/chdir/link/unlink` |
+| `mem/pmem.c`、`mem/uvm.c` | `pmem_stat`；让 `uvm_heap_grow` 使用已有的页面权限参数 `flag`，供 ELF segment 装载 |
+| `lib/console.c`、`lib/uart.c`、`lib/print.c` | 按 README 接通行缓冲控制台及其读写路径，不改变用户态文件语义 |
 
-- 数据 inode 的 `size` 表示 `[0, size)` 没有空洞的有效数据；目录 inode 只使用一个 block，`size` 表示有效目录项占用范围，允许空槽。
-- inode 索引按“直接 → 一级间接 → 二级间接”逐级扩展；索引 block 本身也是需要申请和释放的磁盘资源。
-- 内存 inode 含 `disk_info`、`valid_info`、`inode_num`、`ref` 和睡眠锁；`ref` 受 inode cache 锁保护，持久化信息受 inode 自身睡眠锁保护。
-- dentry 是 `{ name, inode_num }`；根 inode 为 `ROOT_INODE(0)`。本实验路径只要求支持绝对路径，多余的 `/` 应可被跳过。
+- `file_t` 是带读写权限、偏移量和引用数的运行时对象；`inode_t` 是全局共享且可持久化的文件/目录/设备元数据。两者不是同一个对象。当前 `fs/type.h` 中可写字段拼作 `writbale`，实现时须与真实字段名一致。
+- 每个进程有打开文件表 `open_file` 和当前工作目录 `cwd`；fork 后应继承使用权，进程释放时应对应释放。
+- 硬链接为同一 inode 新增一条目录项并增加 `nlink`；解除链接删除目录项并减少 `nlink`。最后一次链接被解除并不等于仍有打开引用的 file 可以立刻失效。
+- `proc_exec` 必须先构造新的页表和 trapframe，成功完成 ELF、参数和栈准备后才替换旧进程资源；`prepare_heap` 与 `prepare_stack` 已给出。
+- 测试流程为 `initcode.c → fork + exec + wait → src/user/test_1.c ... test_4.c`；旧 README 指定通过修改 path 和 argv 选择测试。
 
 **阅读依据：**本文是 C 框架的实验增量说明，不是独立于项目的完整实现需求。让 AI 同时阅读本分支 README、头文件、相关源码和测试；骨架中的空函数或临时 `return 0` 不代表正确行为。除本文明确说明的更正外，若材料与真实接口冲突，先记录冲突并向助教确认，不自行改测试或改用其他项目的接口。
 
 ### 2.1 关键接口约定
 
-inode 记录文件身份、大小和数据块索引；dentry 是某目录里的“名称与 inode 号”对应项。`ref` 表示内存引用数，`nlink` 表示磁盘目录链接数。
+fd 是进程文件表的下标；file 是一次打开的运行时对象；inode 是文件身份与元数据。ELF 是本实验加载的可执行文件格式。
 
-| 接口/对象 | 调用前与调用后的约定 |
+| 接口/对象 | 输入、输出与责任 |
 |---|---|
-| `inode_get` / `inode_create` | 返回持有引用、但未持有 inode 睡眠锁的对象；访问磁盘信息前按协议 `inode_lock`，结束后 unlock/put |
-| `inode_lock` / `inode_rw` | 前者负责锁定及必要的延迟加载；后者要求已持有 `ip->slk`，`write=true` 写盘、`false` 读盘 |
-| `inode_read_data` / `inode_write_data` | `offset`、`len` 和返回量都以字节计；布尔参数区分用户/内核缓冲区，用户地址继续使用 Lab5 的复制机制 |
-| `locate_or_add_block` | 输入是从 0 开始的逻辑块号，返回物理块号；只处理已有块或紧接末尾新增一个块，失败值为 `(uint32)-1` |
-| `dentry_search` | 按名称查找，成功返回 inode 号，失败返回 `INVALID_INODE_NUM`；不是返回字节偏移 |
-| `path_to_inode` / `path_to_parent_inode` | 分别取得目标、或父目录并输出最后名称；失败返回 `NULL`。成功时返回持有引用但未加 inode 睡眠锁的对象，调用者按需 `inode_lock`，用完后 `inode_put` |
+| `file_open(path, mode)` | 成功返回 file，失败返回 `NULL`；取得 file 后还需分配进程 fd，fd 分配失败时释放刚取得的引用 |
+| `file_read` / `file_write` | 返回实际传输字节数；区分用户缓冲区与内核缓冲区，按文件/目录/设备类型分发 |
+| `file_lseek` | 返回新的 offset，按本框架对不合理位置做“尽力而为”的移动，不直接套用宿主 Linux 的实现规则 |
+| `proc_exec(path, argv)` | 内核函数成功返回 `argc`、失败返回 `-1`；成功后用户态从新程序入口运行，不回到旧程序 exec 后面的指令 |
+| `prepare_heap` / `prepare_stack` | 已给 helper，失败使用无符号返回值中的 `-1`，应按返回类型比较；`prepare_heap` 内部会调用 `load_segment`，无需外层再加载一次 |
+| `uvm_destroy_pgtbl` | 会处理其中映射的私有 trapframe；exec 清理时按资源是否已交给页表区分归属，避免再次 `pmem_free` 同一页 |
+| ELF segment 权限 | 已给出的 `prepare_heap` 会把 program header 的 READ/WRITE/EXEC flags 转换为 PTE_R/PTE_W/PTE_X，再交给 `uvm_heap_grow`；实现后者时须使用传入的 `flag`，不能把所有段固定成只读可执行 |
 
-读到文件末尾可能少于请求长度，不能伪造返回 `len`。资源池耗尽等已有 `panic/assert` 路径不要求改成完整故障恢复系统；学生应说明已有接口能够表达的失败。
+`proc_exec` 只需处理已有接口能报告的失败；不重写三个 helper 来恢复其内部 `panic/assert`。`uvm_heap_grow` 的声明和定义已经带有 `flag` 参数，应实现其权限处理；如确需调整其他接口，先核对所有调用处。
 
-### 2.2 文件内容与文件名称是两层关系
+### 2.2 先区分三种对象
 
-本实验需连接以下几层；具体索引边界查 `fs/type.h`，无需死记最大文件大小。
+这张图说明对象的层次；D1 再解释 dup/fork/close 怎样改变引用、哪些状态共享。
 
 ```text
-路径中的名称 → dentry → inode
-                         ├─ 直接项 → data block
-                         ├─ 一级间接项 → index block → data block
-                         └─ 二级间接项 → index block → index block → data block
-上述所有 block 的读写与申请/释放都依赖 Lab7
+进程的 open_file[fd] → file_t（offset、权限、ref）→ inode_t
+进程的 cwd ------------------------------------→ 目录 inode
+目录中的 dentry（名称、inode_num）--------------→ inode 的磁盘身份
 ```
 
-本分支只要求绝对路径和单 block 目录，不提前加入 Lab9 的相对路径、设备文件或用户文件接口。
+Lab9 是已有模块的联调，不要求实现完整 POSIX、日志文件系统或新的 ELF 装载器。四组官方测试仍全部保留，不额外增加整套压力测试。
+
+### 2.3 共享 offset 的同步约定
+
+独立 `open` 通常创建不同的 `file_t`；`dup` 和 fork 共享同一 `file_t`，因此共享 offset。权限在 file 发布后不再修改，`ref` 与资源池分配由 `lk_file_table` 保护。
+
+普通文件与目录可复用已有 inode 睡眠锁：同一临界区覆盖“读取 offset → 数据操作 → 按实际传输量更新 offset”；`file_lseek` 和 `file_get_stat` 对 offset 的访问也遵守同一协议。所有调用路径应一致，避免在已持有 inode 锁时再次获取它。不得持有全局 file table 自旋锁跨越睡眠锁等待或磁盘 I/O。
+
+设备接口按设备类型分发，不依赖普通文件的 offset；阻塞的 stdin 读不能一直占着 inode 锁。本实验不要求新建一套 file 锁框架，可采用上述已有锁协议。
 
 ## 3. 小组需要补全的 Spec 决策
 
 只修改本节的六个“学生填写”区域，保留问题和其他章节。每题可用 3–6 条短句、小表或箭头图作答，不设字数下限；复杂问题按下面子问题分点写，不必凑成一大段。写清处理条件、结果和理由，并在第二个填写区选一个相关失败现象及验证方法；无需每个子问题另做一份测试。
 
-### D1：逻辑块到物理块
+### D1：file、inode 与进程的资源关系
 
 **问题：**
 
-1. 说明直接、一级间接、二级间接索引各通过几次索引找到数据块。
-2. 说明查找已有逻辑块与恰好向外扩展一个块的不同；指出扩展到新层级时还需要什么资源。
-3. 说明删除文件时为什么不能只释放 data block。无需写完整除法取模公式。
+1. 分别说明 fd、file、inode 的作用；区分 file 引用、inode 引用和 `nlink`。
+2. 用一个小表说明 open、dup、close、fork、进程资源回收时获取或释放什么；另说明 cwd 的引用如何配对。
+3. 给出一个关闭某 fd 后仍不能释放共享对象的例子，并说明 offset 是否共享。说明共享时如何遵守第 2.3 节的同步约定。
 
 **本组决策（学生填写）：**
 
-- 逻辑块从 0 编号。0–9 直接取数据块号，10–2057 经一级索引，2058 起经二级索引，分别读取 0、1、2 个索引块。
-- 已有块只查不分配。仅允许紧接末尾扩展一块，按需分配并清零缺失的索引块和数据块，逐层写回块号。
-- 删除时先释放数据块，再自底向上释放索引块。两者均占用数据区 bitmap，漏释放会造成空间泄漏。
+> 在此填写。
+
+**资源归属、失败结果与验证方法（学生填写）：**
+
+> 在此填写。
+
+### D2：路径、目录项与链接
+
+**问题：**
+
+1. 解释创建路径时为什么要分成“父目录 + 最后名称”，并区分绝对路径、相对路径的起点。
+2. 写出 link/unlink 对 dentry、`nlink` 的影响，解释为什么链接数归零不一定立即删除数据。
+3. 选择重名、父目录不存在或非法操作的一种情况，说明失败时不能留下什么半成品。
+
+**本组决策（学生填写）：**
+
+> 在此填写。
 
 **边界、失败结果与验证方法（学生填写）：**
 
-- 禁止跳块写入，检查 offset <= size 和 len <= INODE_MAX_SIZE - offset，避免加法溢出。映射失败返回 (uint32)-1。
-- 连续写入至逻辑块 10，在块 9、10 交界处回读比对。首次进入一级间接区应新增一个索引块和一个数据块，删除后检查 bitmap 是否恢复。
+> 在此填写。
 
-### D2：inode 生命周期与一致性
-
-**问题：**
-
-1. 按 get/create、lock、读写或修改、unlock、put 列出持有的引用和锁。
-2. 说明 cache miss 时 `valid_info` 的含义，以及何时从磁盘读取、何时将修改写回。
-3. 区分 `ref` 与 `nlink`，说明何时可以真正删除 inode 和数据块。
-
-**本组决策（学生填写）：**
-
-- inode_get/create 返回持有引用但未加锁的 inode。缓存未命中时置 valid_info=false，首次 inode_lock 后读盘并标记有效。
-- 持有 slk 时访问 disk_info，修改大小、索引或链接数后通过 inode_rw(ip, true) 写回。用完先 inode_unlock，再 inode_put。
-- ref 表示内存引用数，nlink 表示目录链接数。仅当信息有效、nlink==0 且释放最后一个引用时，才真正删除 inode。
-
-**锁、资源释放与验证方法（学生填写）：**
-
-- 使用 lk_inode_cache 保护缓存槽和 ref，避免持有自旋锁进行阻塞操作。删除时持有 slk，释放数据块、索引块及 inode 位，并将缓存信息置为无效。
-- 对新 inode 执行 inode_dup，持锁将 nlink 清零后解锁。第一次 put 后资源应仍然有效，最后一次 put 后检查 bitmap 是否恢复，验证无提前释放或资源泄漏。
-
-### D3：dentry 与绝对路径
+### D3：`exec` 的提交式替换
 
 **问题：**
 
-1. 用 `/A/B/file` 举例，写出名称到 inode 的逐层查找关系。
-2. 说明 `path_to_inode` 与 `path_to_parent_inode` 分别应返回什么。
-3. 选择重名、父目录不存在或中间节点不是目录的一种情况，写出失败结果和已取得引用的处理。
+1. 把“新页表/trapframe、打开 ELF、header 校验、helper 准备段和栈、提交新状态、释放旧资源”排成有序步骤。
+2. 标出提交点，说明提交前失败时保留什么、清理什么。
+3. 给出一个框架能返回失败的例子。无需重写 helper，也无需设计它们内部 panic 的恢复方案。
 
 **本组决策（学生填写）：**
 
-- 从 ROOT_INODE 出发，跳过连续的 /，依次在根目录查 A、在 A 查 B、在 B 查 file。
-- 每层锁住当前 inode 并确认其为目录，通过 dentry_search 获取 inode 号，再用 inode_get 获取下一引用，随后解锁并释放当前目录。
-- path_to_inode 返回 file 的 inode；path_to_parent_inode 返回 B 的 inode，并将 file 写入 name。成功时均返回持有引用但未加锁的对象。
+> 在此填写。
 
-**失败结果与验证方法（学生填写）：**
+**提交点、回滚结果与验证方法（学生填写）：**
 
-- 若 A 下不存在 B，dentry_search 返回 INVALID_INODE_NUM，解锁并释放 A，两种路径接口均返回 NULL。
-- 重复查找不存在的路径，检查引用计数是否恢复、有无锁遗留。再补齐 B 和 file，查找 /A//B/file，验证目标 inode、父目录及末级名称是否正确。
+> 在此填写。
 
 ## 4. 官方测试与提交证据
 
-按旧 README 在 `fs_init` 末尾切换测试代码：
+按旧 README 修改 `src/user/initcode.c` 的 `path` 和 `argv`，依次运行 `test_1.c` 至 `test_4.c`：
 
-1. `official-test-1.png`：inode 获取、创建、引用释放与 bitmap 变化。
-2. `official-test-2.png`：inode 管理的数据读写，包括跨索引层级的情况。
-3. `official-test-3.png`：目录项搜索、创建与删除。
-4. `official-test-4.png`：多层绝对路径解析与文件数据读取。
+1. `official-test-1.png`：`exec` 后的 `argc/argv` 传递与程序退出。
+2. `official-test-2.png`：普通文件的 create/open/dup/read/write/lseek/fstat/get_dentries。
+3. `official-test-3.png`：相对路径、mkdir/chdir、硬链接与 unlink。
+4. `official-test-4.png`：`/dev` 目录与 zero/null/gpt0 等设备读写。
 
-自主测试建议覆盖一个边界：直接索引切换到间接索引、目录重名、连续 `/`，或查找不存在路径；写清它对应 D1/D2/D3 的哪项。
+核对截图中的实际结果，而非仅凭 `test sucess` 横幅验收：`initcode` 只有在 wait 返回目标子进程 pid 且退出状态为 0 时才显示成功；`test_3` 还应读回完整的 `hello world!`。`read` 返回原始字节和实际长度，不会自动追加字符串终止符；字符串打印前由调用者在容量内补 `\0`。
+
+自主测试应覆盖一个资源/边界：重复 `dup/close`、fork 后共享 offset、相对路径切换、硬链接后 unlink，或 `exec` 失败路径。写清它验证 D1/D2/D3 的哪项及预期现象；仍只选一项，不增加提交文件。
 
 ## 5. AI 审查清单
 
-- 新增文件块时，是否同时处理了需要新增的 index block，而不仅分配 data block？
-- 删除 inode 时，是否同时释放 data block、一级/二级索引 block 与 inode bitmap 位？
-- 是否在没有 inode 睡眠锁时读写 `disk_info`，或在没有 cache 锁时改动 `ref`？
-- 目录操作是否先确认 inode 类型为目录、名称不重名、槽位可用？
-- 路径解析是否从根 inode 开始逐层查找，并正确处理缺失的中间目录或多余 `/`？
+- 是否混淆 `file_t.ref`、inode `ref` 与 `nlink`，或在仍有打开 file 时删除 inode？
+- dup/fork 共享 offset 时，数据读写、lseek 和 fstat 是否采用一致的睡眠锁协议，且没有持有全局自旋锁等待 I/O？
+- `open_file` 与 `cwd` 是否在 proczero、fork、free 三条路径都成对初始化/继承/释放？
+- 路径创建、硬链接、unlink 是否先处理父目录、dentry 和 `nlink`，并避免重名或不存在父目录？
+- 设备文件是否通过 `device_open_check` 与读写分发处理，而不是当作普通磁盘数据文件？
+- `exec` 是否先成功构造新资源再替换旧资源；失败路径是否会把旧进程变成半初始化状态？
+- 进程内核栈只有 4KB；`sys_exec`、`sys_print_cwd` 等系统调用是否避免在栈上放置整页数组，并成对释放临时内核页？
+- ELF 数据段是否按 program header 获得写权限，而不是所有段都固定映射成 `R|X`？
 
 ## 6. AI 实施与调试
 
@@ -148,17 +155,19 @@ inode 记录文件身份、大小和数据块索引；dentry 是某目录里的�
 
 | 阶段 | 本轮实现与依赖 | 检查点 |
 |---|---|---|
-| 1. inode 基础与生命周期 | 完成 inode_init/get/create/dup/lock/unlock/rw/put/delete，并接通删除需要的索引块释放辅助函数；依赖已完成的 buffer/bitmap | 官方测试 1；不要把“删除”留空来绕过该测试 |
-| 2. 文件数据 | 在阶段 1 的对象和锁基础上完成逻辑块定位、按需扩展及跨块读写 | 官方测试 2；它会调用 create/lock/unlock/put，不能先于基础生命周期验收 |
-| 3. 名称与路径 | 先完成 dentry，再完成绝对路径与父目录查找 | 官方测试 3、4，然后回归测试 1、2 |
+| 0. 前序与接口准备 | 回归 Lab8；完成 README 的 pmem_stat、uvm_heap_grow 对已有 `flag` 参数的使用及 console/uart/print 适配，读懂 mkfs 和用户测试生成流程 | 编译检查与前序回归；尚不能据此宣称 Lab9 测试通过 |
+| 1. 路径与设备基础 | 完成父目录查找、路径创建/链接/相对路径及设备表；fs_init 的初始化次序必须满足相互调用依赖 | 编译与针对性中间检查，不要求此时完整用户测试通过 |
+| 2. 文件与进程资源 | 联合完成 file 接口、设备分发、首进程标准 fd/cwd、fork 继承和回收；file_open 依赖阶段 1 的路径能力 | 编译及引用/锁检查；记录尚未接通的 exec/系统调用 |
+| 3. exec 与用户入口联调 | 组合已有 helper 完成 proc_exec，并接通 sys_exec 参数复制、系统调用分发及实际测试需要的输出/退出路径 | 完成这些依赖后再运行官方 test_1：argc/argv 与退出 |
+| 4. 完整用户接口 | 接通剩余文件/目录/设备系统调用，并联调前三阶段 | 官方 test_2、test_3、test_4，最后回归 test_1 |
 
-README 提醒大文件测试在助教虚拟机上约需 2 分钟；实际耗时取决于环境，不能看到暂时没有新输出就立即判定死锁。
+前几个阶段只有编译和中间检查，不是互相独立的完整实验。不要在 exec 和必要系统调用尚未接通时，把无法运行 `test_1` 误判为 Spec 失败；也不要写假的系统调用返回值来提前“通过”。
 
 | 现象 | 先查什么 |
 |---|---|
-| 测试 2 刚开始就失败 | inode_create/lock 是否完成，而非只检查读写循环 |
-| 小文件正常，大文件错误 | 跨索引层级的计算、索引块初始化和写回 |
-| 删除后资源未归还 | data/index block、inode bitmap 与 ref/nlink 的释放条件 |
+| exec 后能启动但 argv 错误 | 新栈、argc/argv、SP 及系统调用返回值写入新 trapframe 的路径 |
+| close 一次导致其他 fd 失效 | dup/fork 的 file 引用与 inode 最后引用释放 |
+| exec 失败后旧进程崩溃 | 是否提前提交 PCB、释放旧页表，或重复释放 trapframe |
 
 ### 6.2 测试失败后怎样修订
 
