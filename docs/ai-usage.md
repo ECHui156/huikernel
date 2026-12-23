@@ -67,6 +67,7 @@
 | 2026-12-23 | 完成 Lab8 正式提交材料整理与最终一致性检查 | `docs/lab-8需提交文件/`、`docs/ai-usage.md` | 对照教师 Lab8 提交模板与 Lab7 组织形式，补齐前置Spec副本、单人提交模板、prompts.md、reflection.md，核对截图/自测文档/报告/日志/台账一致性；不修改内核源码、不重跑测试、不提交推送 | 原样复制根 `前置Spec.md`（`cmp` 一致）；填写单成员惠子谋分工并勾选已核验项目；编写 4 节 prompts 摘要和以 inode 并发编号复用竞争为主题的 reflection；检查 10 项必交文件、PNG 尺寸、链接、占位符与临时产物 | 已整理并完成静态一致性检查，等待人工确认；正式源码/测试未修改；未执行 git add/commit/push | 必交 10 文件存在且非空；`前置Spec.md` 与根目录 `cmp` 一致；五张 PNG 为有效 RGB PNG；`self-test.md` 图片链接合理；无错误标题/模板占位符；工作区未见磁盘镜像、编译产物或临时测试文件；`git -c core.whitespace=cr-at-eol diff --check` 通过 |
 | 2026-12-23 | 对 Lab8 报告、提交材料与 AI 记录进行最后准确性修订 | `docs/lab-8.md`、`docs/lab-8需提交文件/{prompts.md,reflection.md,tests/self-test.md}`、`docs/ai-usage.md` | 按用户复核意见修正官方测试2的读取位置分析、自主测试笔误与状态描述、inode 缓存重载和 buffer cache 结论、Mermaid 流程图、原理性伪代码标注、跨块验证范围、提交编号称谓及 ChatGPT 对话端使用披露；不修改源码、测试、日志、图片或重复跑测试 | 完成报告/提交文档最小修订：测试2小读取与末尾8字节块内定位、自测 reload 状态改写、统一缓存重载表述并说明未清空 buffer cache 不能证明实际磁盘 I/O、重写三级索引 Mermaid、说明 `buf_of()` 为原理性伪代码、补充 ChatGPT 对话端披露、移除“最新提交/草稿”等失效状态词 | 已按任务约束完成文档修订并记录；未确认的人工审查不标为已完成；未修改内核源码、测试、日志、图片，未执行 git add/commit/push | 核对计算：4804 位于逻辑块1偏移708～747，174,939,992 位于逻辑块42,709偏移3928～3935；`prompts.md`/`reflection.md`/`self-test.md` 状态与编号统一；必交10文件存在、`前置Spec.md` 与根目录 `cmp` 一致、图片链接有效；本机无 Mermaid CLI/解析器，已做括号/引号平衡与逐图人工语法检查；`git diff --check` 通过；未重跑测试 |
 | 2026-12-23 | 合入教师 Lab9 骨架：分类恢复本地实现并精确合并 Lab9 增量 | `README.md`、`Makefile`、`src/loader/`、`src/kernel/fs/{dentry.c,fs.c,method.h,type.h,device.c}`、`src/kernel/lib/{console.c,print.c,uart.c,method.h,type.h}`、`src/kernel/mem/{method.h,pmem.c,uvm.c}`、`src/kernel/proc/{type.h,exec.c}`、`src/kernel/syscall/{syscall.c,sysfunc.c,method.h,type.h}`、`src/mkfs/mkfs.c`、`src/user/`、`docs/ai-usage.md` 等 | 以 Git 合并专家角色先读取 README、Git 历史、教师 `other/lab9` 与本地 `lab-8` 差异并输出分析报告；将 64 个变更路径分为 12 个纯新增、21 个类别 1、17 个类别 3、14 个类别 2（另处理 `kernel.ld` 到 `src/loader/kernel.ld` 的迁移），执行恢复与精确增量合并并追加台账；保留教师 Lab9 TODO 骨架，不实现功能阶段 | 读取 `README.md` 与 `other/lab8`→`other/lab9` 差异，识别 Lab9 核心为 file/device/路径链接、进程 `open_file/cwd`、`exec` ELF、console 行缓冲和系统调用 9–22；用 `git checkout HEAD --` 恢复 21 个被骨架覆盖的本地文件；保留 17 个教师 Lab9 非骨架更新/接口文件及 12 个新增文件；对 14 个类别 2 文件保留本地 Lab1–8 实现并补入 Lab9 声明、类型、TODO 存根与适配（`uvm_heap_grow` 的 `flag` 权限、`sys_brk` 传参、`cons_init`/`cons_edit`、`pmem_stat` 存根、`file_*`/dentry 新存根、系统调用表与 `arg_fd`、`mkfs` 多参数打包）；保留 `uint64 uvm_mmap`、`heap_base`、本地 IER 位定义及 `off_t` 修复；将根 `kernel.ld` 迁移清理到 `src/loader/kernel.ld` | 已按用户分类完成恢复与增量合并，等待人工审查；未实现 Lab9 TODO 功能，未提交或推送；类别 2 合并结果位于工作区并保持逐文件原有 CRLF/LF 行尾 | 类别 1 的 21 个文件与 HEAD 一致；类别 3/新增与教师 `other/lab9` 内容一致；`git -c core.whitespace=cr-at-eol diff --check` 通过；默认 `make -s build` 因教师 Lab9 TODO 空函数触发 `-Werror=return-type`/`-Werror=unused-function` 未通过；降级这两类告警的诊断构建 `make -s build CC=...` 输出 `make success!` 并生成镜像，随后 `make -s clean` 清理产物；未运行 QEMU/官方测试/自主测试 |
+| 2026-12-23 | 回归验证当前 lab-9 分支合入后的 Lab8 inode/dentry/路径实现 | 临时副本 `fs_init` 官方测试入口、`docs/ai-usage.md` | 在 `lab-9` 当前提交 `a8ca084` 的临时副本中恢复 Lab8 官方四组测试入口，使用 Lab8 版 `mkfs` 生成等同磁盘布局，QEMU 实跑并核对日志 | 通过 `git archive HEAD` 创建临时副本，以 `5dd827d:src/mkfs/mkfs.c` 仅替换临时副本 `mkfs.c` 恢复 ABCD.txt/abcd.txt 初始布局，逐组在 `fs_init()` 末尾插入旧 README 测试代码并以诊断告警参数构建；四组测试均在 test end 前正常结束，截取官方测试段后的日志与 `docs/lab-8-test-logs/test-1.log`～`test-4.log` 逐字节一致 | 已确认 inode 生命周期/引用删除、inode 数据读写与多级索引、dentry 增删查及绝对路径/父目录解析正常；未修改正式源码、正式测试、已有日志或图片；临时副本与构建产物待清理 | `test-1.log`～`test-4.log` 均与既有 Lab8 日志 `cmp` 通过；正式分支 `inode.c`/`buf.c`/`bitmap.c` 与 `5dd827d` 无差异，`dentry.c`/`fs.c` 相对 Lab8 仅增加教师 Lab9 TODO 存根；默认 `make` 仍因 Lab9 TODO 空函数触发 `-Werror`，临时回归使用 `-Wno-error=return-type -Wno-error=unused-function`；未运行 Lab9 官方测试 |
 
 ## 4. 单次协作详细记录模板
 
@@ -972,6 +973,23 @@
   - 默认 `make -s build` 失败：报错集中在教师 Lab9 TODO 空函数的 `-Werror=return-type`（如 `dentry_search_2`、`file_alloc`、`proc_exec` 等）；随后以 `make -s build CC='riscv64-linux-gnu-gcc -Wno-error=return-type -Wno-error=unused-function'` 做诊断构建，输出 `make success!` 并生成用户 ELF、内核 ELF 和 `disk.img`，说明合入接口/类型无其他编译链接错误；之后执行 `make -s clean` 清理构建产物。
   - 未运行 QEMU、官方测试或自主测试；Lab9 TODO 存根和完整功能待后续实现验证。
 - **关联**：本记录 `AI-20261223-08`；相关记录 `AI-20261223-07`、`AI-20261223-06`、`AI-20261222-17`；分支 `lab-9`；本地基线 `5dd827d`；教师参考 `other/lab8`、`other/lab9`；文件 `docs/ai-usage.md` 及本轮合并的源码/配置/文档；本轮尚未创建提交。
+
+
+### AI-20261223-09 · 2026-12-23 · 回归验证 Lab9 分支合入后的 Lab8 关键实现
+
+- **版本与范围**：`lab-9` 分支当前提交 `a8ca084`（已合入本地 Lab8 实现并保留教师 Lab9 骨架）；本轮不修改正式源码，仅在 `/tmp/huikernel-lab9-regress.617R9h` 临时副本回归 Lab8 官方四组测试。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求先把本组已验收通过的 Lab8 代码合入当前分支并回归 Lab8 关键测试，确认 inode、dentry 和路径解析正常。实际动作：从 `README.md`（`5dd827d`）提取官方测试 1～4 原样插入临时 `fs.c` 的 `fs_init()` 末尾；因教师 Lab9 的 `mkfs.c` 已改为打包用户 ELF 且不再预置 `ABCD.txt`/`abcd.txt`，临时副本单独恢复 `5dd827d:src/mkfs/mkfs.c` 生成 Lab8 测试所需初始磁盘布局；构建时仅将 Lab9 骨架空函数导致的 `return-type` 与 `unused-function` 告警降级以完成临时回归。
+- **AI 成果**：
+  - 确认正式分支 `src/kernel/fs/inode.c`、`buf.c`、`bitmap.c` 与 `5dd827d` 无差异；`dentry.c` 仅新增教师 Lab9 的 6 个 TODO 存根，`fs.c` 仅新增 `file_*` 存根，原有 Lab8 函数保留。
+  - 依次在独立 fresh 磁盘镜像上运行 Lab8 官方测试 1～4：测试 1（inode 创建/引用/删除/bitmap）、测试 2（小文件与大文件多级索引读写）、测试 3（dentry 查找/创建/删除）、测试 4（多层路径与父目录解析）。四份测试段日志与 `docs/lab-8-test-logs/test-1.log`～`test-4.log` 逐字节一致。
+  - 测试 4 首次原始捕获在 `test end` 之后的后续启动流程出现 trap（此时尚未实现 Lab9 用户入口），按官方测试结束标记截取的测试段日志与既有记录完全一致，不影响测试段结论。
+- **人工处置**：已按用户要求完成回归验证；未修改正式内核、测试代码、已有日志或图片，未提交或推送；临时副本和诊断构建产物待清理。
+- **验证**：
+  - 临时副本以 `make -s build CC='riscv64-linux-gnu-gcc -Wno-error=return-type -Wno-error=unused-function'` 构建成功，QEMU 使用项目原参数运行；每组测试前重新生成临时 `disk.img`，测试结束前无 timeout、无断言失败。
+  - `cmp` 比较四份测试日志全部通过（`test-1`～`test-4`）；测试 3 的 ABCD/abcd 与 `.` 查找、测试 4 的 `///AABBC///aaabb/file.txt` 路径解析及 `file.txt` 内容读取均与 Lab8 既有日志一致。
+  - 未运行 Lab9 官方测试，未宣称 Lab9 TODO 功能已通过。
+- **关联**：本记录 `AI-20261223-09`；相关记录 `AI-20261223-08`、`AI-20261223-07`；分支 `lab-9`；提交 `a8ca084`；参考提交 `5dd827d`；文件 `docs/ai-usage.md` 及临时回归副本；本轮尚未创建提交。
 
 ### 记录 N：<任务名称>
 

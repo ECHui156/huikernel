@@ -85,11 +85,23 @@ Lab9 是已有模块的联调，不要求实现完整 POSIX、日志文件系统
 
 **本组决策（学生填写）：**
 
-> 在此填写。
+fd 是进程内 open_file 的下标。file 记录一次打开的权限和 offset，file.ref 统计共享它的引用。inode 表示文件身份和元数据，inode.ref 统计内存引用，nlink 统计磁盘目录项链接。
+
+| 操作 | 资源变化 |
+|---|---|
+| open | 新建独立 file，持有一个 inode 引用，分配 fd。独立打开时 offset 各自维护。 |
+| dup | 通过 `file_dup` 引用原 file，共享 offset，不增加 inode 引用。 |
+| close | 清空 fd，调用 `file_close`，最后一个引用释放时调用 `inode_put`。 |
+| fork | 对有效 fd 调用 `file_dup`，对 cwd 调用 `inode_dup`。 |
+| proc_free | 逐个关闭有效 fd，对 cwd 调用 `inode_put`，清空对应指针。 |
+
+首进程持有根目录引用。chdir 先取得并确认新目录，再替换 cwd、释放旧引用。以上引用操作本身不改变 nlink。
 
 **资源归属、失败结果与验证方法（学生填写）：**
 
-> 在此填写。
+- open 或 dup 取得 file 引用后若无空闲 fd，调用 file_close 退回本次引用并返回 -1。
+- lk_file_table 保护分配和引用计数，等待睡眠锁或执行 I/O 前释放。使用 inode 睡眠锁保护“读取 offset → 数据操作 → 按实际字节数更新 offset”，lseek、fstat 遵守相同约定。阻塞读 stdin 时不持 inode 锁。
+- 打开内容为 AB 的文件，令 b = dup(a)，用 a 读出 A 后关闭 a。此时 b 应能读出 B，验证引用生命周期及 offset 共享。
 
 ### D2：路径、目录项与链接
 
@@ -101,11 +113,14 @@ Lab9 是已有模块的联调，不要求实现完整 POSIX、日志文件系统
 
 **本组决策（学生填写）：**
 
-> 在此填写。
+- 绝对路径从根目录出发，相对路径从当前进程 cwd 出发。新文件尚不存在，用 path_to_parent_inode 取得父目录和最后一级名称，锁住父目录后查重、插入目录项。
+- link 禁止硬链接目录。锁住原 inode，将 nlink 加一并写回，解锁后再为新名称建立指向同一 inode 号的目录项，失败则回滚计数。
+- unlink 成功删除指定目录项后，才将目标 nlink 减一并写回。即使链接数归零，已打开的 file 仍持有 inode 引用，最后一次 inode_put 才负责回收数据。
 
 **边界、失败结果与验证方法（学生填写）：**
 
-> 在此填写。
+- 若新名称已存在，返回 -1，不得覆盖原目录项。若已预增 nlink，在目标 inode 锁下减回并用 inode_rw(ip, true) 写回。各路径先解锁，再释放临时引用。
+- 创建内容不同的 a、b，记录两者的 inode_num 和 nlink。执行 link("a", "b") 应失败，重新打开并通过 fstat 确认两项均未改变，b 仍能读出原内容。
 
 ### D3：`exec` 的提交式替换
 
@@ -117,11 +132,16 @@ Lab9 是已有模块的联调，不要求实现完整 POSIX、日志文件系统
 
 **本组决策（学生填写）：**
 
-> 在此填写。
+1. 用 pmem_alloc(false) 分配并清零新 trapframe，通过 proc_pgtbl_init 建立新页表，暂不修改当前进程。
+2. 通过 path_to_inode 取得 ELF 的 inode 并加锁，确认是普通文件，读全文件头，检查 ELF_MAGIC、程序头表项大小和表范围。
+3. 调用 prepare_heap 按段权限装载，随后解锁并释放 ELF inode。再用 prepare_stack 放入参数并取得 new_sp、argc。两者均以 (uint64)-1 判失败。
+4. 新 trapframe 设置 user_to_kern_epc = eh.entry、sp = a1 = new_sp、a0 = argc。提交新状态后释放旧资源，返回 argc，从新入口执行。
 
 **提交点、回滚结果与验证方法（学生填写）：**
 
-> 在此填写。
+- 提交点在段、栈和寄存器全部准备成功后。保存旧页表和 mmap 链表，切换页表及 trapframe，将 heap_base 和 heap_top 均设为 prepare_heap 返回值，设置 ustack_npage = 1、mmap = NULL，更新进程名，再销毁旧页表并回收旧 mmap 节点。
+- 提交前失败返回 -1，旧页表、寄存器上下文、堆栈和 mmap 保持可用。按持有情况解锁并释放 inode。已映射的新 trapframe 随 uvm_destroy_pgtbl 回收，未映射时才单独释放。
+- 用 exec 执行一个不足 ELF 头长度的普通文件，应返回 -1，旧程序能继续打印并读写原有变量。重复调用后检查可用页数不应持续下降。
 
 ## 4. 官方测试与提交证据
 
