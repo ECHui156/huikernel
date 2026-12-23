@@ -314,18 +314,31 @@ uint64 sys_exec()
     return ret < 0 ? (uint64)-1 : (uint64)ret;
 }
 
+/* 查找进程 fd 表中的最低空闲槽位, 不修改文件表 */
+static uint32 find_free_fd(proc_t *p)
+{
+    if (p == NULL)
+        return (uint32)-1;
+
+    for (uint32 i = 0; i < N_OPEN_FILE_PER_PROC; i++) {
+        if (p->open_file[i] == NULL)
+            return i;
+    }
+    return (uint32)-1;
+}
+
 /* 构建fd->file的映射, 返回fd */
 static uint32 alloc_fd(file_t *file)
 {
     proc_t *p = myproc();
-    for (uint32 i = 0; i < N_OPEN_FILE_PER_PROC; i++)
-    {
-        if (p->open_file[i] == NULL) {
-            p->open_file[i] = file;
-            return i;
-        }
-    }
-    return -1;
+
+    if (p == NULL || file == NULL)
+        return (uint32)-1;
+
+    uint32 fd = find_free_fd(p);
+    if (fd != (uint32)-1)
+        p->open_file[fd] = file;
+    return fd;
 }
 
 /*
@@ -342,6 +355,10 @@ uint64 sys_open()
     if (!copy_user_arg_string(0, path, (uint32)sizeof(path)))
         return (uint64)-1;
     arg_uint32(1, &open_mode);
+
+    proc_t *p = myproc();
+    if (find_free_fd(p) == (uint32)-1)
+        return (uint64)-1;
 
     file_t *file = file_open(path, open_mode);
     if (file == NULL)

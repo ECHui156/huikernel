@@ -673,6 +673,12 @@ inode_t* path_create_inode(char *path, uint16 type, uint16 major, uint16 minor)
 		inode_put(parent);
 		return NULL;
 	}
+	if (type == INODE_TYPE_DIR &&
+	    parent->disk_info.nlink >= 0x7fff) {
+		inode_unlock(parent);
+		inode_put(parent);
+		return NULL;
+	}
 
 	inode_t *child = inode_create(type, major, minor);
 	inode_lock(child);
@@ -690,6 +696,10 @@ inode_t* path_create_inode(char *path, uint16 type, uint16 major, uint16 minor)
 
 	if (dentry_create(parent, child->inode_num, name) == (uint32)-1)
 		goto fail_child;
+	if (type == INODE_TYPE_DIR) {
+		parent->disk_info.nlink++;
+		inode_rw(parent, true);
+	}
 
 	inode_unlock(child);
 	inode_unlock(parent);
@@ -812,10 +822,13 @@ uint32 path_unlink(char *path)
 
 	inode_t *target = inode_get(target_num);
 	inode_lock(target);
+	bool is_dir = (target->disk_info.type == INODE_TYPE_DIR);
 	bool ok = true;
-	if (target->disk_info.type == INODE_TYPE_DIR)
+	if (is_dir)
 		ok = directory_is_empty_locked(target);
 	if (ok && target->disk_info.nlink <= 0)
+		ok = false;
+	if (ok && is_dir && parent->disk_info.nlink < 2)
 		ok = false;
 
 	if (ok) {
@@ -825,6 +838,10 @@ uint32 path_unlink(char *path)
 		} else {
 			target->disk_info.nlink--;
 			inode_rw(target, true);
+			if (is_dir) {
+				parent->disk_info.nlink--;
+				inode_rw(parent, true);
+			}
 		}
 	}
 

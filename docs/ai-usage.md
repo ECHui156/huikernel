@@ -1218,6 +1218,47 @@
   - 未动态覆盖的边界：本轮官方四项测试未显式测试 `sys_open/sys_dup` 在 10 槽 fd 表耗尽时的回退、`sys_close/dup/lseek/fstat/get_dentries` 的非法 fd/非目录/不可读/非法用户缓冲区、`sys_print_cwd` 页分配失败等错误分支，均通过源码静态核对（校验在底层操作前、失败释放临时引用/页、返回错误码），未新增自主测试；此前阶段已在内核级测试中验证过 `file_open` 文件表耗尽、目录枚举/锁语义等底层行为。
 - **关联**：本记录 `AI-20261223-17`；相关记录 `AI-20261223-16`、`AI-20261223-15`、`AI-20261223-13`；分支 `lab-9`；基线提交 `35612e3`；文件 `src/kernel/syscall/sysfunc.c`、`src/kernel/syscall/syscall.c`、`docs/ai-usage.md`；本轮尚未创建提交。
 
+### AI-20261223-18 · 2026-12-23 · 修复目录父子 nlink 维护与进程 fd 表耗尽时的 sys_open 创建副作用
+
+- **版本与范围**：`lab-9` 分支，基线提交 `8ffe6ac`；正式源码仅修改 `src/kernel/fs/dentry.c`、`src/kernel/syscall/sysfunc.c` 并追加本记录；未修改官方测试/预期、用户库、`Makefile`、`src/mkfs/mkfs.c`（初始 nlink 保持不变）、`file_get_stat` 输出逻辑或 `前置Spec.md`。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求针对阶段 4 完成后两个具体问题做定向修复：一、按项目约定维护目录链接数——新建目录自身 nlink 为 1，每增加/删除一个直接子目录时父目录 nlink 相应加一/减一，普通文件、设备与硬链接不改变父目录 nlink；`path_create_inode` 在父目录锁内检查目录创建时父 nlink 上限 `0x7fff`，目录项插入成功后再递增并写回父目录；`path_unlink` 记录 `is_dir`，目录删除前检查父目录 nlink 不少于 2 防止下溢，实际删除成功后才递减目标与父目录 nlink 并写回，失败不改 nlink，保留原锁顺序与 `inode_put` 回收；确认 `device_init` 重复调用不重复增加根 nlink。二、修复进程 `open_file` 表耗尽时 `sys_open(..., OPEN_CREATE)` 仍在 `file_open` 中创建文件的问题，要求提取只查找空闲槽的 `find_free_fd`，复用至 `alloc_fd`，并在 `sys_open` 调用 `file_open` 前预检查，保留后续分配失败回滚；要求在临时副本进行 nlink 变化/失败回滚/bitmap 恢复测试与用户态 fd 耗尽测试，再以默认双核、默认工具链与完整 `-Werror` 回归 `test_2 → test_3 → test_4 → test_1`，必要时报告。
+- **AI 成果**：
+  - `src/kernel/fs/dentry.c:676-681`：`path_create_inode` 在父目录 `inode_lock` 下完成目录类型、`nlink > 0`、名称合法与查重后，若 `type == INODE_TYPE_DIR && parent->disk_info.nlink >= 0x7fff`，解锁并 `inode_put(parent)` 后返回 `NULL`，不创建 inode。
+  - `src/kernel/fs/dentry.c:698-702`：保留原有 `inode_create`、创建 `.`/`..` 与向父目录插入目录项流程；仅在 `dentry_create(parent, child->inode_num, name)` 成功返回后（仍持有父目录与 child 睡眠锁），若创建类型为目录则 `parent->disk_info.nlink++` 并 `inode_rw(parent, true)` 写回，再解锁释放；前面任何失败分支都不修改父目录 nlink，保留原 `fail_child` 清理；不额外改变 child 的 nlink（`inode_create` 已初始化为 1）。
+  - `src/kernel/fs/dentry.c:825-846`：`path_unlink` 在目标 inode 锁内记录 `bool is_dir = target->disk_info.type == INODE_TYPE_DIR`；保留非空目录检查与目标 nlink <=0 检查；在调用 `dentry_delete` 前，若 `is_dir && parent->disk_info.nlink < 2` 则拒绝删除；仅当 `dentry_delete` 成功且返回正确 `target_num` 后，递减目标 inode nlink 并 `inode_rw(target, true)`，若为目录再递减父目录 nlink 并 `inode_rw(parent, true)`；失败或拒绝时父子 nlink 都不变；保持父目录先于目标的既有加锁顺序与解锁后 `inode_put` 配对，不直接调用 `inode_delete`。
+  - `device_init` 兼容性：未修改 `device.c`；现有 `device_ensure_dev_dir` 在 `/dev` 不存在时通过 `path_create_inode` 创建目录，自然令根目录 nlink 1→2；重复调用或在设备节点创建时通过 `path_to_inode` 发现已有节点，不重复增加根或 `/dev` nlink；六个 `/dev/*` 类型为 `INODE_TYPE_DIVICE`，不触发目录父 nlink 分支。
+  - `src/kernel/syscall/sysfunc.c:318-328`：新增静态 `find_free_fd(proc_t *p)`，只扫描 `open_file[0..N_OPEN_FILE_PER_PROC-1]` 返回最低空闲下标，空进程或已满返回 `(uint32)-1`，不修改文件表。
+  - `src/kernel/syscall/sysfunc.c:331-343`：`alloc_fd(file_t *file)` 复用 `find_free_fd(myproc())`，仅在 `p` 与 `file` 非空且找到空闲槽时写入 `p->open_file[fd]` 并返回 fd，否则返回 `(uint32)-1`；保留原从小到大的分配顺序。
+  - `src/kernel/syscall/sysfunc.c:350-374`：`sys_open` 在完成有界路径复制与 `arg_uint32(1)` 读取 open_mode 后、调用 `file_open` 之前检查 `find_free_fd(myproc()) == (uint32)-1`，已满立即返回 `(uint64)-1`，不执行路径解析、创建或任何文件系统修改；有空闲槽后再调用 `file_open` 与 `alloc_fd`，若二次分配仍失败保留 `file_close(file)` 回滚。未修改 `file_open` 全局 file_table 预分配机制、`N_OPEN_FILE_PER_PROC`、`N_FILE`、`sys_dup` 引用增加及失败回滚，也未用 `path_unlink` 清理失败打开文件；路径解析/磁盘操作期间未持任何自旋锁。
+- **人工处置**：按用户要求的两个范围最小修改，保留已有正确实现与 D1/D2 既有约定；未改 mkfs 初始链接数、未在 fstat 中硬编码、未修改官方测试或长期编译选项；测试期间仅在临时副本添加临时内核/用户测试代码，主工作区 `src/user/initcode.c` 仅在官方回归切换 path/argv 后恢复为原始字节；未提交或推送。
+- **验证**：
+  - **临时副本目录 nlink 与回滚测试**：临时副本 `/tmp/huikernel-lab9-nlink.n1bCuD` 在 `proc_return` 首进程释放锁后、进入用户态前插入临时内核测试，使用默认 `make -s clean && make -s build`（返回 0）及默认双核 QEMU 运行，实际串口日志 `/tmp/stage4fix_nlink_serial.log`。关键实际结果：
+    - `TMP_NLINK_INIT_ROOT /=2 expect=2 OK`（`fs_init` + `device_init` 后根 nlink=2）；创建 `/a` 后 `/ =3`、`/a =1`；创建 `/a/b` 后 `/ =3`、`/a =2`、`/a/b =1`；创建普通文件 `/a/file` 后 `/a =2`；删除 `/a/file` 后 `/a =2`；删除 `/a/b` 后 `/a =1`；删除 `/a` 后 `/ =2`，所有 `TMP_NLINK_* ... OK`，并通过 `inode_rw(ip, false)` 在持锁下重新读取 inode 元数据验证写回。
+    - 失败路径：重复 `mkdir /a` 返回 NULL，`/` 与 `/a` nlink 保持 3/1；父目录不存在 `/no_such/child` 返回 NULL 且无残留；删除非空 `/a` 返回 -1，`/`=3、`/a`=2、`/a/b`=1 均不变；删除 `.`、`..`、`/`、`/.`、`/a/.`、`/a/..` 均返回 -1 且 nlink 不变；创建/删除 `/a/file_link` 与 `/root_link` 硬链接只改变文件目标 nlink（1→2→3→2→1），父目录 `/a` 与 `/` 的 nlink 保持不变；再次调用 `device_init()` 后 `/ =2`、`/dev =1`。
+    - 资源恢复：测试前 `TMP_BITMAP_BEFORE inode_used=12 inode_hash=0x4826f1f3c9db65d7 data_used=42 data_hash=0x88042e737a1e6168`，清理全部临时目录/文件并重复 `device_init` 后 `TMP_BITMAP_AFTER` 四项完全一致，`TMP_BITMAP_RESTORED OK`、`TMP_NLINK_TEST_PASS`。
+  - **临时副本进程 fd 表耗尽测试**：临时副本 `/tmp/huikernel-lab9-fdfull.UBrKTb` 增加临时用户程序 `src/user/test_fd_full.c`，临时将 `initcode.c` 指向 `./test_fd_full` 后以默认严格构建并运行，实际串口日志 `/tmp/stage4fix_fdfull_serial.log`：
+    ```text
+    FD_FULL_TEST_START argc=1
+    FD_DUP_COUNT=7 first=3 last=9
+    FD_DUP_FULL_FAIL_PASS
+    FD_OPEN_FULL_FAIL_PASS
+    FD_OPEN_NO_CREATE_AFTER_FULL_PASS
+    FD_OPEN_CREATE_REUSED_FD_PASS
+    FD_CLEANUP_PASS
+    ERROR: FD_STDERR_OK
+    FD_FULL_TEST_PASS
+    ```
+    过程核对：`sys_dup(STDOUT)` 依次占满 fd 3～9 后连续 16 次再次 dup 均返回 `-1`；fd 表已满时带 `OPEN_CREATE|OPEN_READ|OPEN_WRITE` 打开 `/fd_full_test` 返回 `(uint32)-1`；随后释放 fd 3 并以不含 CREATE 的只读方式打开 `/fd_full_test` 仍返回 `-1`，证明失败调用未创建文件；再次带 CREATE 打开成功且复用最低空闲 fd 3；关闭并 unlink 后只读打开不存在，再次 dup 返回 fd 3，最后标准输出与标准错误均正常并退出 0。`sys_dup` 失败时 `file_dup` 增加引用后由 `file_close` 回退的引用计数路径经源码静态核对，未通过内部字段直接测量 `file.ref` 数值。
+  - **默认参数官方测试回归**：主工作区每次 `make -s clean && make -s build` 均返回 0（默认 `riscv64-linux-gnu-gcc`、`CPUNUM=2`、完整 `-Werror`），再 `make -s run`：
+    - `test_2`（日志 `/tmp/stage4fix_test_2.log`）：`file root: type = dir, inum = 0, nlink = 2, size = 448, offset = 0`（已与参考图一致）；`ABC.txt` `inum = 12, nlink = 1, size = 12390, offset = 12390`；`read data = 498:ABCDEFGHIJKLMNOPQRST 499:ABCDEFGHIJKLMNOPQRST `；根目录枚举 8 项含 `dev` 与 `ABC.txt`；父进程 `wait` 退出状态 0 并打印 `test sucess`。
+    - `test_3`（日志 `/tmp/stage4fix_test_3.log`）：四行 cwd 依次为 `/`、`/new_workdir`、`/new_workdir/2025_12_22/19:00`、`/`；`read data = hello world!`；`hello.txt: inum = 15, nlink = 2, size = 12, offset = 12`；unlink 前根枚举 9 项含 `new_workdir`(12)/`link.txt`(15)，unlink 后 7 项且两项消失；`test sucess`。
+    - `test_4`（日志 `/tmp/stage4fix_test_4.log`）：`/dev` 8 项含六个设备；zero 读 128 字节输出 32 个 0；null 写 128/读 0 通过；依次等待 `Q1:`～`Q4:` 输入 `Hello`、`Guess who I am`、`How many free memory left`、`Good job`，输出 `A1: Hi, I am gpt0!`、`A2: Your procid is 2 and name is test_4.`、`A3: We have 909 free pages in kernel space, 31333 free pages in user space!`、`A4: Thanks for your kind words!`；`test sucess`。
+    - `test_1`（日志 `/tmp/stage4fix_test_1.log`）：`get 4 argument:`，`arg 0 = test_1`、`arg 1 = 111`、`arg 2 = 222`、`arg 3 = 333`；等待 `INPUT: ` 输入 `ECNU9` 后 `OUTPUT: ECNU9`、`ERROR: ECNU9`；`test sucess`。
+  - **最终清理与核对**：`initcode.c` 已与测试前原始文件逐字节比较一致且 `git diff` 为空；官方 `test_*.c`、用户库、`Makefile`、`前置Spec.md` 未被改写；恢复入口后执行最终默认 `make -s clean && make -s build` 返回 0 并以 `make -s clean` 清理生成物；临时副本目录、临时测试源、辅助脚本与 initcode 备份已删除，6 份真实测试日志保留在 `/tmp/stage4fix_*.log`；`git -c core.whitespace=cr-at-eol diff --check` 通过；`git status --short` 仅 `src/kernel/fs/dentry.c`、`src/kernel/syscall/sysfunc.c`、`docs/ai-usage.md`。
+  - **未动态覆盖项**：`path_create_inode` 在父目录 nlink 已达 `0x7fff` 时拒绝创建的分支与 `path_unlink` 对损坏状态下父目录 nlink<2 的防护分支通过源码静态核对，未构造极端/损坏磁盘状态动态触发；全局 `file_table` 耗尽保护沿用阶段 2 `file_open` 预分配逻辑，本轮未重新做全局表耗尽动态测试；`sys_dup` 失败后的 `file.ref` 数值未直接读取，仅源码核对回退路径与行为测试。
+- **关联**：本记录 `AI-20261223-18`；相关记录 `AI-20261223-17`、`AI-20261223-16`、`AI-20261223-14`；分支 `lab-9`；基线提交 `8ffe6ac`；文件 `src/kernel/fs/dentry.c`、`src/kernel/syscall/sysfunc.c`、`docs/ai-usage.md`；本轮尚未创建提交。
+
 ### 记录 N：<任务名称>
 
 - **日期**：
