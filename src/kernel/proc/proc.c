@@ -55,6 +55,36 @@ static int alloc_pid()
     return tmp;
 }
 
+/* 为首进程初始化cwd和标准输入输出文件 */
+static void proc_init_first_files(proc_t *p)
+{
+    static char *paths[3] = {"/dev/stdin", "/dev/stdout", "/dev/stderr"};
+    static uint32 modes[3] = {FILE_OPEN_READ, FILE_OPEN_WRITE, FILE_OPEN_WRITE};
+
+    inode_t *root = inode_get(ROOT_INODE);
+    if (root == NULL)
+        panic("proc_return: get root inode failed");
+    p->cwd = root;
+
+    for (uint32 i = 0; i < 3; i++) {
+        file_t *file = file_open(paths[i], modes[i]);
+        if (file == NULL) {
+            for (uint32 j = 0; j < i; j++) {
+                if (p->open_file[j] != NULL) {
+                    file_close(p->open_file[j]);
+                    p->open_file[j] = NULL;
+                }
+            }
+            if (p->cwd != NULL) {
+                inode_put(p->cwd);
+                p->cwd = NULL;
+            }
+            panic("proc_return: open standard file failed");
+        }
+        p->open_file[i] = file;
+    }
+}
+
 /* 释放进程锁 + trap_user_return */
 static void proc_return()
 {
@@ -65,8 +95,10 @@ static void proc_return()
     spinlock_release(&p->lk);
 
     // proczero首次进入内核时初始化文件系统 (此时已释放进程锁, 可睡眠等待磁盘)
-    if (p->pid == 1)
+    if (p->pid == 1) {
         fs_init();
+        proc_init_first_files(p);
+    }
 
     trap_user_return();
 
@@ -105,6 +137,10 @@ void proc_init()
 
         p->kstack = 0;
         memset(&p->ctx, 0, sizeof(context_t));
+
+        p->cwd = NULL;
+        for (int j = 0; j < N_OPEN_FILE_PER_PROC; j++)
+            p->open_file[j] = NULL;
     }
 }
 
@@ -131,6 +167,10 @@ proc_t *proc_alloc()
             p->heap_base = 0;
             p->ustack_npage = 0;
             p->mmap = NULL;
+
+            p->cwd = NULL;
+            for (int j = 0; j < N_OPEN_FILE_PER_PROC; j++)
+                p->open_file[j] = NULL;
 
             p->tf = (trapframe_t *)pmem_alloc(false);
             memset(p->tf, 0, PGSIZE);
@@ -159,6 +199,9 @@ void proc_free(proc_t *p)
     assert(p != NULL, "proc_free: p is NULL");
     assert(spinlock_holding(&p->lk), "proc_free: proc lock not held");
     assert(p->state == ZOMBIE, "proc_free: process is not ZOMBIE");
+    assert(p->cwd == NULL, "proc_free: cwd not cleared");
+    for (int i = 0; i < N_OPEN_FILE_PER_PROC; i++)
+        assert(p->open_file[i] == NULL, "proc_free: open_file not cleared");
 
     if (p->pgtbl != NULL)
     {
@@ -312,6 +355,18 @@ int proc_fork()
     memmove(child->tf, parent->tf, sizeof(trapframe_t));
     child->tf->a0 = 0;
 
+    // 继承父进程的cwd与打开文件引用, 空槽保持为空
+    if (parent->cwd != NULL)
+        child->cwd = inode_dup(parent->cwd);
+    else
+        child->cwd = NULL;
+    for (int i = 0; i < N_OPEN_FILE_PER_PROC; i++) {
+        if (parent->open_file[i] != NULL)
+            child->open_file[i] = file_dup(parent->open_file[i]);
+        else
+            child->open_file[i] = NULL;
+    }
+
     child->state = RUNNABLE;
     int pid = child->pid;
     spinlock_release(&child->lk);
@@ -454,15 +509,29 @@ int proc_wait(uint64 user_addr)
                 {
                     int pid = c->pid;
                     int exit_code = c->exit_code;
+                    file_t *files[N_OPEN_FILE_PER_PROC];
+                    for (int j = 0; j < N_OPEN_FILE_PER_PROC; j++) {
+                        files[j] = c->open_file[j];
+                        c->open_file[j] = NULL;
+                    }
+                    inode_t *cwd = c->cwd;
+                    c->cwd = NULL;
+
+                    proc_free(c);
+                    spinlock_release(&c->lk);
+                    spinlock_release(&wait_lk);
 
                     // wait(0)表示忽略退出状态, 不能写零地址
                     if (user_addr != 0)
                         uvm_copyout(p->pgtbl, user_addr,
                                     (uint64)&exit_code, (uint32)sizeof(exit_code));
 
-                    proc_free(c);
-                    spinlock_release(&c->lk);
-                    spinlock_release(&wait_lk);
+                    for (int j = 0; j < N_OPEN_FILE_PER_PROC; j++) {
+                        if (files[j] != NULL)
+                            file_close(files[j]);
+                    }
+                    if (cwd != NULL)
+                        inode_put(cwd);
                     return pid;
                 }
             }
