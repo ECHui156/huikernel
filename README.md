@@ -1,6 +1,6 @@
 # HuiKernel
 
-HuiKernel 是华东师范大学 ECNU OSLab 2026 课程体系下，基于 RISC-V 64 位体系结构、运行于 QEMU `virt` 平台的教学型操作系统内核。项目使用 C 与 RISC-V 汇编实现，在教师提供的分阶段实验框架、接口定义、驱动基础与测试体系之上，完成了从 M-mode 启动、S-mode 内核初始化、Sv39 虚拟内存、Trap 与中断、多进程调度与生命周期，到块设备、简化文件系统、设备文件、ELF 装载与 22 个系统调用的完整链路。当前成果覆盖 Lab1–Lab9，完整累积版本位于 `lab-9` 分支（截至本文档撰写时，代码基线提交为 `07a157b`；其 `src/`、`Makefile` 和 `common.mk` 与 Lab9 功能及测试基线 `32bdf52` 保持一致）。
+HuiKernel 是华东师范大学 ECNU OSLab 2026 课程体系下，基于 RISC-V 64 位体系结构、运行于 QEMU `virt` 平台的教学型操作系统内核。项目使用 C 与 RISC-V 汇编实现，在教师提供的分阶段实验框架、接口定义、驱动基础与测试体系之上，完成了从 M-mode 启动、S-mode 内核初始化、Sv39 虚拟内存、Trap 与中断、多进程调度与生命周期，到块设备、简化文件系统、设备文件、ELF 装载与 22 个系统调用的完整链路。当前成果覆盖 Lab1–Lab9。仓库默认展示分支为 `master`，根目录 `README.md` 为项目总览；课程实验最终累积版本位于 `lab-9` 分支（截至本文档修订时，代码基线提交为 `07a157b`；其 `src/`、`Makefile` 和 `common.mk` 与 Lab9 功能及测试基线 `32bdf52` 保持一致）。
 
 本文档面向课程教师、助教、操作系统设计赛评审以及其他希望了解实现细节的开发者，重点说明最终源码的实际设计、模块协作、测试证据、工程改进和已知边界。
 
@@ -110,7 +110,7 @@ flowchart TB
 
 ### 2.1 用户态与内核态边界
 
-1. 用户程序通过 `ecall` 发起系统调用，或由硬件在访问未映射/无权限页面时产生 13/15 号页故障；外部设备与时钟中断也会打断用户执行。
+1. 用户程序通过 `ecall` 发起系统调用；执行数据读写时，可能因页面未映射或权限不足产生 Load Page Fault（13）或 Store/AMO Page Fault（15），当前内核仅对其中符合用户栈扩展条件的缺页执行按需分配。取指阶段的未映射或无权限访问会产生 Instruction Page Fault（12），当前未实现通用指令缺页恢复。外部设备与时钟中断也会打断用户执行。
 2. U-mode Trap 首先进入位于 `trampoline` 高地址别名的 `user_vector`。该跳板页同时映射在用户页表和内核页表中，代码把通用寄存器保存到当前进程的 `trapframe`，加载内核栈顶、hartid、内核 Trap 入口与内核页表 `satp`，随后跳转到 `trap_user_handler`。
 3. `trap_user_handler` 读取 `scause/sepc/stval`，区分中断、`U-mode ecall` 与用户页故障；系统调用通过 `trapframe` 的 `a7` 查表分派，参数从 `a0`–`a5` 读取，返回值写回 `a0`。返回前由 `trap_user_return` 和 `user_return` 切回用户页表、恢复寄存器并执行 `sret`。
 4. S-mode 内部发生中断或被抢占时使用 `kernel_vector`，在进程内核栈或调度器栈上保存寄存器并调用 `trap_kernel_handler`；时钟中断清除 SSIP 后调用 `proc_yield`，PLIC 外部中断按 IRQ 分发到 UART 或 VirtIO 驱动。
@@ -173,7 +173,7 @@ HuiKernel 按照“先让机器跑起来，再让程序跑起来，最后让程�
 
 - **Lab1：机器启动与基础输出。** 完成 M-mode 到 S-mode 的切换、双核启动握手、UART 输出、`printf`/`panic`/`assert` 与自旋锁。`entry.S` 按 `mhartid` 为每个核设置独立初始栈，`start.c` 设置 `mepc=main` 并执行 `mret`；Lab1 阶段 CPU0 完成 `print_init` 后置 `started=1`，CPU1 等待后再输出（最终 Lab9 的 `main.c` 将发布点后移到所有共享初始化完成之后，见 4.1 节）。自旋锁采用关中断、原子测试置位和内存屏障，解决多核输出交错与临界区保护问题。详见 [Lab1 报告](docs/lab-1.md)。
 - **Lab2：物理内存与内核页表。** 把可分配物理内存按 4 KiB 划分为内核区和用户区两个 `alloc_region_t`，每个区域维护空闲页链表、自旋锁和 `allocable` 计数；实现 `pmem_init/alloc/free`。在 Sv39 基础上实现 `vm_getpte`、`vm_mappages`、`vm_unmappages` 与 `kvm_init`，为 UART、CLINT、PLIC、内核代码/数据、可分配内存建立内核直接映射，并通过 `satp` 开启 MMU。补充了并发申请/释放和 15 项 panic 负向测试。详见 [Lab2 报告](docs/lab-2.md)。
-- **Lab3：中断与异常。** 在 M-mode 设置 `medeleg/mideleg` 委托、初始化每核 CLINT 时钟寄存器与 `timer_vector`；M-mode 时钟中断转发为 S-mode 软件中断，由 `timer_interrupt_handler` 更新全局 `ticks` 并触发抢占。实现 PLIC 初始化、UART 16550A 中断识别、输入回显与 Backspace 处理，以及内核态 Trap 保存/恢复路径。修正了 IER 收发中断位定义与 `mret` 后 `MPIE` 使能问题。详见 [Lab3 报告](docs/lab-3.md)。
+- **Lab3：中断与异常。** 在 M-mode 设置 `medeleg/mideleg` 委托、初始化每核 CLINT 时钟寄存器与 `timer_vector`；M-mode 时钟中断转发为 S-mode 软件中断，由 CPU0 在 `timer_interrupt_handler` 中更新全局 `ticks`，各 CPU 清除相应的软件中断挂起位，为 Lab6 引入基于时钟中断的抢占式调度提供基础。实现 PLIC 初始化、UART 16550A 中断识别、输入回显与 Backspace 处理，以及内核态 Trap 保存/恢复路径。修正了 IER 收发中断位定义与 `mret` 后 `MPIE` 使能问题。详见 [Lab3 报告](docs/lab-3.md)。
 
 ### 3.2 第二阶段：建立用户执行环境与多进程系统（Lab4–Lab6）
 
@@ -193,7 +193,7 @@ HuiKernel 按照“先让机器跑起来，再让程序跑起来，最后让程�
 | --- | --- | --- | --- | --- |
 | Lab1 | 双核 M→S 启动、UART、`printf`、自旋锁 | 多核输出串行化、初始栈与启动同步 | 内核入口、控制台输出、自旋锁 | [Lab1](docs/lab-1.md) |
 | Lab2 | 物理页管理器、Sv39 页表、内核 MMU 映射 | 页分配并发保护、映射/解映射断言、内核直接映射 | 所有内核内存与用户页表基础 | [Lab2](docs/lab-2.md) |
-| Lab3 | M/S Trap 入口、CLINT 时钟转发、PLIC/UART 中断 | `MPIE` 使能、IER 位定义、Trap 分发与回显 | 抢占时钟、外设事件、用户 Trap 基础 | [Lab3](docs/lab-3.md) |
+| Lab3 | M/S Trap 入口、CLINT 时钟转发、PLIC/UART 中断 | `MPIE` 使能、IER 位定义、Trap 分发与回显 | 时钟中断与 Trap 基础、外设事件、用户 Trap 基础 | [Lab3](docs/lab-3.md) |
 | Lab4 | 首进程、`trapframe`/`trampoline`、U↔S 往返 | `ecall` 返回 PC 与完整 `scause` 原因码、用户/跳板页权限 | 用户执行环境、Trapframe 生命周期 | [Lab4](docs/lab-4.md) |
 | Lab5 | 系统调用分发、用户数据拷贝、堆/栈/`mmap`、页表复制销毁 | 字符串终止符、`uvm_mmap` 返回值、堆与 mmap 边界 | 进程地址空间与用户接口 | [Lab5](docs/lab-5.md) |
 | Lab6 | 多进程 PCB、调度/抢占、`fork/exit/wait/sleep`、睡眠锁 | 调度轮转、`origin` 中断状态、锁序与睡眠唤醒 | 后续系统调用/文件资源所需进程上下文 | [Lab6](docs/lab-6.md) |
@@ -201,7 +201,7 @@ HuiKernel 按照“先让机器跑起来，再让程序跑起来，最后让程�
 | Lab8 | inode 缓存/索引/读写、目录项、绝对路径解析 | inode 并发删除竞争、路径截断、inode 编号校验 | 持久化文件数据组织与路径层次 | [Lab8](docs/lab-8.md) |
 | Lab9 | 文件对象/fd、cwd、链接、设备文件、ELF/exec、22 系统调用 | 目录连续读偏移、父子目录 nlink、进程 fd 表耗尽创建副作用、ELF 入口与用户缓冲区检查 | 完整用户程序执行与文件/设备访问 | [Lab9](docs/lab-9.md) |
 
-这一顺序的依赖关系是明确的：没有 Lab1 的入口与串口就无法观察结果；没有 Lab2 的物理页和页表，就没有用户地址空间与进程隔离；没有 Lab3 的 Trap/时钟/PLIC，就无法实现内核抢占和外设中断；Lab4–Lab5 把内核从“内核态程序”推进到“能运行用户程序并安全收发数据”；Lab6 提供多进程与睡眠/唤醒，才使 Lab7 的磁盘 I/O 可以在等待中断时让出 CPU；Lab7 的块缓存与位图是 Lab8 inode/目录持久化的基础；Lab8 的 inode 与目录路径又是 Lab9 文件对象、设备文件和 ELF 装载的基础。
+这一顺序的依赖关系是明确的：没有 Lab1 的入口与串口就无法观察结果；没有 Lab2 的物理页和页表，就没有用户地址空间与进程隔离；没有 Lab3 的 Trap/时钟/PLIC，就缺少后续抢占式调度与外设中断的基础；Lab4–Lab5 把内核从“内核态程序”推进到“能运行用户程序并安全收发数据”；Lab6 提供多进程与睡眠/唤醒，才使 Lab7 的磁盘 I/O 可以在等待中断时让出 CPU；Lab7 的块缓存与位图是 Lab8 inode/目录持久化的基础；Lab8 的 inode 与目录路径又是 Lab9 文件对象、设备文件和 ELF 装载的基础。
 
 ## 4. 核心系统模块设计
 
@@ -265,7 +265,7 @@ VA_MAX (1 << 38)
 - `uvm_copyin`/`uvm_copyout` 按页循环：计算 `ALIGN_DOWN` 页地址、页内偏移与本轮长度，检查 PTE 有效、叶子、`PTE_U` 以及方向所需 `PTE_R`/`PTE_W`，再把物理页偏移作为内核可访问地址执行 `memmove`。`uvm_copyin_str` 最多复制 `maxlen` 字节，成功遇到 `\0` 时停止；不保证在达到上限时自动补终止符，调用者使用 `STR_MAXLEN + 1` 缓冲区并自行置尾。
 - 为覆盖系统调用在内核中访问尚未映射的用户栈页，`uvm_copy_pte` 在 PTE 缺失且当前进程 `RUNNING`、页表相同、目标页属于合法栈区间时调用 `uvm_ustack_grow`，更新 `p->ustack_npage` 后重新查询；其他情况保留原有断言，不把权限错误或非法地址当作扩栈。
 - `proc_t` 保存 `heap_top` 与不可收缩的 `heap_base`。`sys_brk(0)` 查询当前堆顶；`sys_brk(new_top)` 拒绝低于 `heap_base` 或高于 `MMAP_BEGIN` 的请求，增长/收缩差值须适应 `uint32` 参数。`uvm_heap_grow` 以 `flag | PTE_U` 映射新页，因此普通堆使用 `PTE_R | PTE_W`，ELF `prepare_heap` 可以根据 program header 设置 `R/W/X`；`uvm_heap_ungrow` 只解除完全位于新堆顶以上的整页。
-- 用户栈初始只有 `[TRAPFRAME - PGSIZE, TRAPFRAME)` 一页。用户态访问更低合法栈页触发 13/15 号页故障时，`trap_user_handler` 调用 `uvm_ustack_grow`；函数检查 `page_va >= MMAP_END`、目标页位于旧栈底以下且待扩展区间全部未映射，逐页分配并映射为 `PTE_R | PTE_W | PTE_U`，返回新的 `ustack_npage`。成功后不修改 `sepc`，由 `sret` 重试触发指令；失败则 panic/报告异常。
+- 用户栈初始只有 `[TRAPFRAME - PGSIZE, TRAPFRAME)` 一页。用户态数据读写访问合法但尚未映射的更低栈页时，会触发 Load Page Fault（13）或 Store/AMO Page Fault（15）；`trap_user_handler` 调用 `uvm_ustack_grow`，函数检查 `page_va >= MMAP_END`、目标页位于旧栈底以下且待扩展区间全部未映射，逐页分配并映射为 `PTE_R | PTE_W | PTE_U`，返回新的 `ustack_npage`。成功后不修改 `sepc`，由 `sret` 重试触发指令；失败则 panic/报告异常。该机制只处理符合上述条件的用户栈扩展，不构成通用缺页恢复。
 - `mmap.c` 维护 `N_MMAP = 256` 个 `mmap_region_node_t` 全局节点池（自旋锁保护）。每个进程的 `p->mmap` 为按 `begin` 递增、互不重叠且尽量合并的已分配区域链。`sys_mmap` 在系统调用层校验页对齐、范围、溢出与重叠，合法时调用 `uvm_mmap`：自动选址使用 first-fit 扫描空隙，插入后与相邻区域合并，再逐页 `pmem_alloc(false)` 并映射为 `perm | PTE_U`；`sys_munmap` 校验目标完全落在某个已分配区域后调用 `uvm_munmap`，按左裁、右裁、整段删除或中间拆分更新链表并 `vm_unmappages(..., true)` 释放物理页。
 - 设计限制：`uvm_mmap`/`uvm_heap_grow` 内部在物理页或节点分配失败时按课程约定 panic；`sys_mmap`/`sys_munmap`/`sys_brk` 负责在进入内部实现前拒绝非法参数并返回 `-1`，没有实现部分分配后的全量回滚。`mmap` 仅支持匿名页，没有文件映射、权限修改或写时复制。
 
@@ -282,7 +282,7 @@ VA_MAX (1 << 38)
 - 内核态 Trap 入口 `kernel_vector` 在进入时压栈保存通用寄存器，调用 C 函数 `trap_kernel_handler`，返回后恢复寄存器并 `sret`。该路径处理 S-mode 软件中断（M-mode 时钟转发）、PLIC 外部中断（UART/VirtIO）以及内核异常。
 - 用户态 Trap 入口位于 `trampoline` 段的 `user_vector`。它利用 `sscratch` 取得并保存 `TRAPFRAME`，保存全部寄存器后从 trapframe 读取内核栈顶、hartid、`trap_user_handler` 地址与内核 `satp`；完成所有加载后切换 `satp` 和 `sfence.vma`，再跳转 C 处理函数。
 - `trap_user_return` 在返回前关闭中断，填写 trapframe 中下次进入内核所需的 `user_to_kern_satp/sp/trapvector/hartid`，设置 `sstatus.SPP=0`、`SPIE=1`、`sepc` 与用户 Trap 入口地址，最后经高地址 `user_return` 切换用户页表、恢复寄存器并 `sret`。
-- `trap_user_handler` 确认来自 U-mode 且中断关闭，先保存用户 `sepc` 到 `tf->user_to_kern_epc`，再将 `stvec` 改为 `kernel_vector`。中断分支不修改保存的 PC；只有 `scause == 8` 的 U-mode `ecall` 分支将 `user_to_kern_epc += 4`；Load/Store Page Fault（13/15）尝试调用 `uvm_ustack_grow` 并以原 `sepc` 重试；其他异常打印信息后 panic。
+- `trap_user_handler` 确认来自 U-mode 且中断关闭，先保存用户 `sepc` 到 `tf->user_to_kern_epc`，再将 `stvec` 改为 `kernel_vector`。中断分支不修改保存的 PC；只有 `scause == 8` 的 U-mode `ecall` 分支将 `user_to_kern_epc += 4`；Load Page Fault（13）或 Store/AMO Page Fault（15）尝试调用 `uvm_ustack_grow` 并以原 `sepc` 重试；未实现通用缺页恢复，扩栈条件不满足或其他异常时打印信息后 panic。
 - `trap_kernel_handler` 使用完整 `trap_id = scause & ~(1ULL<<63)`，按中断位区分中断/异常，只对已知的软件中断 1 与外设中断 9 分发；访问 16 项 `interrupt_info`/`exception_info` 数组前检查 `trap_id < 16`，未知原因打印 `sepc/stval` 后 panic。若时钟路径在内核中触发了调度，返回前恢复本次进入时保存的 `sepc` 与 `sstatus`。
 
 **时钟与外部中断**
@@ -329,7 +329,7 @@ sequenceDiagram
 | 进程 | 7 `SYS_sleep` | 按相对 tick 数阻塞等待时钟 |
 | 进程 | 8 `SYS_getpid` | 返回当前进程 PID |
 | 进程 | 9 `SYS_exec` | 安全复制路径和参数，提交式装载 ELF 程序 |
-| 文件 | 10 `SYS_open` | 校验模式、打开或创建普通文件/目录/设备并分配 fd |
+| 文件 | 10 `SYS_open` | 校验打开模式，打开已有普通文件、目录或设备文件，支持按需创建普通文件并分配文件描述符 |
 | 文件 | 11 `SYS_close` | 清空 fd 槽位并释放文件引用 |
 | 文件 | 12 `SYS_read` | 从文件、目录或设备读取，写入用户缓冲区 |
 | 文件 | 13 `SYS_write` | 向文件、目录（拒绝）或设备写入 |
@@ -340,7 +340,7 @@ sequenceDiagram
 | 目录 | 18 `SYS_mkdir` | 创建目录并写入 `.`/`..` 与父子 nlink |
 | 目录 | 19 `SYS_chdir` | 验证目录并切换当前工作目录 |
 | 目录 | 20 `SYS_print_cwd` | 用临时内核页反推并打印当前工作目录绝对路径 |
-| 目录 | 21 `SYS_link` | 为普通文件建立硬链接并维护 nlink |
+| 目录 | 21 `SYS_link` | 为符合条件的非目录 inode 建立硬链接并维护 nlink |
 | 目录 | 22 `SYS_unlink` | 删除目录项、检查非空目录并释放目标/父目录链接数 |
 
 ### 4.4 进程管理与调度
@@ -517,10 +517,10 @@ flowchart LR
 **`sys_exec` 与 `proc_exec` 的提交式替换**
 
 - `sys_exec` 在旧页表仍有效时复制用户路径与 argv：`copy_user_string` 逐个检查用户字节可读并在容量内遇到 `\0`，路径复制到内核栈上的 `path[STR_MAXLEN + 1]`（128 字节）；最多读取 `ELF_MAXARGS = 32` 个参数字符串（每个槽位 `ELF_MAXARG_LEN = PGSIZE / 32 = 128` 字节，集中放在一页内核 `argbuf` 中，`kargv` 指针数组在内核栈），读取第 33 个指针确认其为 `NULL`；所有失败和 `proc_exec` 返回路径都会释放 `argbuf`，避免 4 KiB 内核栈放置大数组。
-- `proc_exec` 先在独立的新 trapframe/新页表上工作，不修改旧进程资源：
+- `proc_exec` 保留当前进程身份（同一 PCB 与 PID），只替换其程序映像和用户地址空间；它先在独立的新 trapframe/新页表上工作，不修改旧进程资源：
   1. 分配 `new_tf` 并 `proc_pgtbl_init` 建立新页表（映射新 trapframe 与共享 trampoline）；
   2. `path_to_inode` 取得 ELF 普通文件 inode，锁 inode 检查文件类型、`ELF_MAGIC`、`ph_ent_size == sizeof(program_header_t)`、程序头数量非零、程序头表范围不超过文件大小；
-  3. `prepare_heap` 遍历 `PT_LOAD` program header，检查 `mem_size >= file_size`、虚拟地址范围不溢出且页对齐，按 `flags` 调用 `uvm_heap_grow(..., perm)` 获取带有 R/W/X 权限的映射，再由 `load_segment` 从 inode 读取段内容（不足页部分依赖 `pmem_alloc` 清零）；
+  3. `prepare_heap` 遍历 `PT_LOAD` program header，检查 `mem_size >= file_size`、虚拟地址范围不溢出且页对齐，按 `flags` 调用 `uvm_heap_grow(..., perm)` 获取带有 R/W/X 权限的映射（R/W/X 权限由 program header flags 决定，不会无条件将入口页设为可执行），再由 `load_segment` 从 inode 读取段内容（不足页部分依赖 `pmem_alloc` 清零）；
   4. 检查入口地址位于 `[USER_BASE, new_heap_top)` 且小于 `VA_MAX`，并通过 `vm_getpte` 确认入口 PTE 有效、是叶子、具有 `PTE_U` 和 `PTE_X`；
   5. `prepare_stack` 在 `[TRAPFRAME - PGSIZE, TRAPFRAME)` 映射一页用户栈，按 16 字节对齐从栈顶向下复制参数字符串和 `argv` 指针数组，设置 `argc`/`sp`；参数过多或超过一页时返回失败；
   6. 全部资源就绪后才执行唯一提交点：替换 `p->pgtbl`、`p->tf`、`heap_top`、`heap_base`、`ustack_npage = 1`、`mmap = NULL`，并以路径 basename 设置进程名；随后销毁旧页表、释放旧 mmap 节点，不再访问旧用户地址。
@@ -550,11 +550,11 @@ sequenceDiagram
     P->>U: 调度 proczero；proc_return 执行 fs_init 与标准流初始化，返回 U-mode 0x1000
     U->>K: sys_fork；父进程 wait，子进程打印 run ./test_1 ...
     U->>K: sys_exec("./test_1", argv)
-    K->>E: 复制 path/argv；新页表装载 ELF、建立用户栈与参数
+    K->>E: 复制 path/argv；新页表装载 ELF、校验入口并建立用户栈
     E-->>K: 唯一提交点替换进程，返回 argc=4
     K-->>U: test_1 在 U-mode 运行，打印 4 个参数
-    U->>K: sys_write(stdout, "INPUT: ")
-    U->>K: sys_read(stdin, input)
+    U->>K: stdout(tmp, len) → sys_write(STDOUT, len, addr)
+    U->>K: stdin(input, sizeof(input)) → sys_read(STDIN, len, input)
     K->>V: file_read 设备分发到 cons_read，缓冲区为空时睡眠
     Q->>K: UART 中断 → PLIC → uart_intr → cons_edit → proc_wakeup
     V-->>U: 读回 ECNU9，输出 OUTPUT: ECNU9 与 ERROR: ECNU9
@@ -567,10 +567,10 @@ sequenceDiagram
 
 1. **机器启动与双核初始化。** QEMU 从 `0x80000000` 送入两个 hart，两者在 M-mode 执行 `_entry`，各自使用 `CPU_stack` 的独立 4 KiB 初始栈。`start()` 完成 Trap 委托、`MPP/MPIE` 设置和每核 CLINT 时钟初始化后 `mret` 到 S-mode `main()`。CPU0 建好物理内存管理器、内核页表、mmap 节点池、VirtIO 设备、进程池和 Trap 后发布 `started=1`；CPU1 开启自己的 MMU/Trap 后进入调度器。此时 `/dev` 尚未创建，磁盘内容仍由 `mkfs` 提供。
 2. **创建首进程并初始化文件系统。** `proc_make_first()` 申请 PID 1 的 `proczero`，建立用户页表、映射 `TRAPFRAME`/`TRAMPOLINE`、复制 `initcode` 镜像到 `USER_BASE` 并发布 `RUNNABLE`。调度器选中它后通过 `swtch` 进入 `proc_return()`；`proc_return()` 释放进程锁，发现 `pid == 1`，调用 `fs_init()`：Buffer Cache 从 VirtIO 读取 block 0 的超级块，校验 `FS_MAGIC`，初始化 inode 缓存、file 表并执行 `device_init()` 创建 `/dev` 和六个设备节点。随后 `proc_init_first_files()` 打开 `/dev/stdin`、`/dev/stdout`、`/dev/stderr` 得到 fd 0/1/2，设置根目录为 `cwd`，再经 `trap_user_return` 进入 `initcode`。
-3. **`initcode` 创建子进程。** `initcode` 在 U-mode 调用 `sys_fork`，父进程进入 `proc_wait` 等待，子进程继承两个进程各自的页表副本、cwd 与标准文件引用。子进程打印 `run ./test_1 test_1 111 222 333` 和测试开始标记，调用 `sys_exec("./test_1", argv)`。
-4. **ELF 装载与提交。** `sys_exec` 从子进程旧页表把路径复制到内核栈上的 `path[STR_MAXLEN + 1]`（128 字节），把最多 32 个参数字符串复制到一页内核 `argbuf`（`kargv` 指针数组也位于内核栈）；`proc_exec` 新建页表和 trapframe，通过 `path_to_inode("./test_1")` 找到 ELF 文件。此时子进程继承了根目录 `cwd`，相对路径 `./test_1` 从 `cwd` 解析到根目录下的 ELF；文件内容由 `inode_read_data` 经 `buffer_get` 和 VirtIO 读入。`prepare_heap` 根据 program header 建立代码/数据页并把入口页标为可执行，`prepare_stack` 建立一页用户栈写入 argv，入口 PTE 的 `V/U/X` 检查通过后一次性提交新地址空间，销毁旧页表并返回 `argc=4`。此时 `test_1` 的 `main` 作为新进程入口执行。
-5. **用户程序读写设备。** `test_1` 打印 `get 4 argument:` 和四个参数，然后向 stdout 写入 `INPUT: `，调用 `sys_read(0, input, ...)`。`sys_read` 校验用户缓冲区可写、fd 0 有效后进入 `file_read`；文件类型为设备，锁内读取 `major` 后解锁，调用 `device_stdin_read → cons_read`。此时控制台缓冲为空，`cons_read` 在 `cons.lk` 下睡眠并释放控制台锁，让出 CPU。
-6. **中断唤醒与输出。** 用户在 QEMU 终端输入 `ECNU9` 并按回车，UART 产生接收中断，PLIC claim 到 IRQ 10，`uart_intr` 读取字符并调用 `cons_edit`，遇到换行后将完整行写入环形缓冲并 `proc_wakeup(&cons.read_idx)`。`cons_read` 醒来逐个复制字符到用户缓冲区并返回长度，`test_1` 再向 stdout 输出 `OUTPUT: ECNU9`，向 stderr 输出数据；`device_stderr_write` 先打印 `ERROR: ` 前缀，因此日志出现 `ERROR: ECNU9`（这是正常设备行为，不是内核错误）。`sys_write` 在进入 `file_write` 前检查源用户缓冲区可读，避免非法用户指针触发底层断言。
+3. **`initcode` 创建子进程。** `initcode` 在 U-mode 调用 `sys_fork`，父进程进入 `proc_wait` 等待；子进程得到父进程地址空间的独立页表副本，并通过 `inode_dup`/`file_dup` 继承根 `cwd` 与标准文件引用。子进程打印 `run ./test_1 test_1 111 222 333` 和测试开始标记，调用 `sys_exec("./test_1", argv)`。
+4. **ELF 装载与提交。** `sys_exec` 从子进程旧页表把路径复制到内核栈上的 `path[STR_MAXLEN + 1]`（128 字节），把最多 32 个参数字符串复制到一页内核 `argbuf`（`kargv` 指针数组也位于内核栈）；`proc_exec` 保留当前子进程身份并新建页表和 trapframe，通过 `path_to_inode("./test_1")` 找到 ELF 文件并校验 ELF 头与程序头。此时子进程继承了根目录 `cwd`，相对路径 `./test_1` 从 `cwd` 解析到根目录下的 ELF；文件内容由 `inode_read_data` 经 `buffer_get` 和 VirtIO 读入。装载按以下顺序完成：`prepare_heap` 按 `PT_LOAD` program header 建立代码/数据页并按 `flags` 设置 R/W/X 权限，由 `load_segment` 写入段内容；检查 ELF 入口地址位于 `[USER_BASE, new_heap_top)` 且小于 `VA_MAX`，入口 PTE 有效、为叶子、具有 `PTE_U` 和 `PTE_X`；`prepare_stack` 建立一页用户栈并写入 argv；设置新 trapframe 的入口、栈指针与参数个数后，在唯一提交点替换当前进程的页表、trapframe、堆基址和 mmap 状态，再销毁旧页表与旧 mmap 节点，返回 `argc=4`。当前子进程随后从 `test_1` 的入口开始执行，PID 与进程身份不变。
+5. **用户程序读写设备。** `test_1` 打印 `get 4 argument:` 和四个参数，然后经用户库 `stdout(tmp1, sizeof(tmp1))` 输出 `INPUT: `。`stdin(input, sizeof(input))` 由 `help.c` 封装为 `sys_read(STDIN, len, str)`，对应 `sys_read(0, sizeof(input), input)`（`STDIN = 0`）；`stdout`/`stderr` 分别封装为 `sys_write(STDOUT/STDERR, len, addr)`，参数顺序均为 `(fd, len, addr)`。`sys_read` 校验用户缓冲区可写、fd 0 有效后进入 `file_read`；文件类型为设备，锁内读取 `major` 后解锁，调用 `device_stdin_read → cons_read`。此时控制台缓冲为空，`cons_read` 在 `cons.lk` 下睡眠并释放控制台锁，让出 CPU。
+6. **中断唤醒与输出。** 用户在 QEMU 终端输入 `ECNU9` 并按回车，UART 产生接收中断，PLIC claim 到 IRQ 10，`uart_intr` 读取字符并调用 `cons_edit`，遇到换行后将完整行写入环形缓冲并 `proc_wakeup(&cons.read_idx)`。`cons_read` 醒来逐个复制字符到用户缓冲区并返回长度，`test_1` 先经 `stdout(tmp2, sizeof(tmp2))` 输出 `OUTPUT: `，再通过 `stdout(input, strlen(input))` 与 `stderr(input, strlen(input))` 输出读到的内容，分别封装为 `sys_write(STDOUT, strlen(input), input)` 和 `sys_write(STDERR, strlen(input), input)`；向 stderr 输出时，`device_stderr_write` 先打印 `ERROR: ` 前缀，因此日志出现 `ERROR: ECNU9`（这是正常设备行为，不是内核错误）。`sys_write` 在进入 `file_write` 前检查源用户缓冲区可读，避免非法用户指针触发底层断言。
 7. **退出与回收。** `test_1` 调用 `sys_exit(0)`，`proc_exit` 将子进程状态改为 `ZOMBIE`，唤醒等待的父进程 `proczero`；父进程从 `proc_wait` 醒来，取出子进程 fd/cwd、`proc_free` 销毁页表和 mmap 节点，释放锁后先将退出码写回用户地址，再逐个关闭文件并 `inode_put(cwd)`，最终返回子 PID。`initcode` 检查 `waited_pid == pid && exit_state == 0` 后打印 `======== test sucess ========`。`test_1` 的完整日志在 [`docs/lab-9-test-logs/test-1.log`](docs/lab-9-test-logs/test-1.log)，日志中的 `ECNU9` 交互由真实串口输入产生。
 
 这一条路径同时验证了多个模块的边界：`proc_fork` 的地址空间复制与 trapframe 返回值、`sys_exec` 用户参数复制与 ELF 装载、文件系统的路径解析/设备文件分发、`uvm_copyin/out` 对用户缓冲区的权限检查、`cons_read` 的锁交接与 UART 中断唤醒，以及 `proc_wait` 的锁外资源回收。`test_2`/`test_3` 在此基础路径上进一步覆盖目录枚举、创建/删除、硬链接、相对路径与 unlink。
@@ -579,10 +579,10 @@ sequenceDiagram
 
 本节从实际提交和源码中选取 8 个技术价值较高的案例。需要强调的是，HuiKernel 使用的是课程要求的进程状态机、Sv39 页表、LRU、inode 多级索引和提交式 `exec` 等经典机制，没有独立的理论或算法创新；下面的贡献主要是实现正确性、失败边界、并发一致性和系统整合方面的工程改进，并严格区分“教师基础/课程要求”与“本组实现/修复”。
 
-### 6.1 多核调度公平性与 `swtch` 跨上下文状态
+### 6.1 多核调度轮转起点与 `swtch` 跨上下文状态
 
 - **问题与触发条件**：Lab6 初版 `proc_scheduler` 每次从 `proc_list[0]` 开始扫描。双核运行 fork 树测试时，较低槽位的可运行进程容易被反复选中，新创建的高槽位子进程长期得不到 CPU，现象为 `level-3` 实际输出次数少于预期的 4 次。另一方面，代码审查发现 `proc_sched` 切出时没有保存 `cpu->origin`，而调度器切入进程时重新获取进程锁会把 `origin` 改写为 1，进程恢复后释放进程锁可能错误开启内核中断。
-- **原因**：固定扫描起点没有公平轮转状态；`push_off/pop_off` 的 `origin` 是每 CPU 状态，但 `swtch` 不保存 CPU 的 CSR/`origin`，且进程可能迁移到另一 CPU，返回后不能使用旧 `cpu_t *`。
+- **原因**：固定扫描起点没有轮转状态，会持续偏好低编号槽位；`push_off/pop_off` 的 `origin` 是每 CPU 状态，但 `swtch` 不保存 CPU 的 CSR/`origin`，且进程可能迁移到另一 CPU，返回后不能使用旧 `cpu_t *`。
 - **解决**：在 `proc_init` 为每 CPU 初始化 `sched_next[cpuid]`，调度命中后更新为 `(i + 1) % N_PROC`，扫描从该下标开始；`proc_sched` 在 `swtch` 前保存 `mycpu()->origin`、增加 `intr_get() == 0` 断言，返回后重新调用 `mycpu()` 恢复 `origin`；同时修复 `myproc` 读取未关中断、`proc_fork` 未持 `wait_lk` 以及 `sleeplock_holding` 未加内部锁。相关记录见 `bdae08c`、`8e7232a` 及 [Lab6 报告](docs/lab-6.md)。
 - **验证**：Lab6 官方测试 2 稳定输出 `level-1=1 / level-2=2 / level-3=4`；临时插桩对照显示修复前 `sys_sleep/sys_wait/proc_yield` 内核内 SIE 为 `0 → 1`，修复后均为 `0 → 0`；进程表耗尽、100 轮 `fork/exit/wait` 等专项测试通过。
 
@@ -634,7 +634,7 @@ sequenceDiagram
 
 ### 7.1 测试环境
 
-当前本机实际命令与各 Lab 报告记录的环境一致：
+当前主机与 Lab9 测试记录中的实际环境如下：
 
 | 项目 | 实际值 |
 | --- | --- |
@@ -645,9 +645,9 @@ sequenceDiagram
 | 目标配置 | `CPUNUM=2`、`-m 128M -smp 2 -nographic`，`-machine virt -bios none` |
 | 编译选项 | `-Wall -Werror -O -fno-omit-frame-pointer -ggdb -gdwarf-2 -MD -mcmodel=medany -ffreestanding -fno-common -nostdlib -mno-relax -I.`，附带工具链支持的 `-fno-stack-protector`/非 PIE 选项 |
 | 磁盘配置 | 每次 `make clean && make build` 生成新的 `target/mkfs/disk.img`（5,373,079,552 字节），VirtIO MMIO 块设备接入 |
-| 测试方式 | 功能测试在独立临时副本或对应历史分支中执行；Lab8/Lab9 保存纯串口日志与截图；本次 README 整理未重新运行 QEMU |
+| 测试方式 | 功能测试在独立临时副本或对应历史分支中执行；Lab8/Lab9 保存纯串口日志与截图；README 文档修订未重新运行 QEMU |
 
-历史测试环境与当前环境版本一致；不同实验阶段的测试在对应提交/分支的临时副本中进行，并以当时的源码与 `disk.img` 为准。Lab9 的最终官方与自主测试基线为提交 `32bdf52`，后续 `b0d169e` 保存日志/截图，`40dff14`、`ee00a63`、`07a157b` 只增加报告、Spec 材料和文档修订；已用 `git diff --quiet 32bdf52..HEAD -- src Makefile common.mk` 确认最终源码与测试基线一致。
+本节列出的环境为 Lab9 最终测试环境。各阶段测试结果以对应实验分支、提交及当时保存的实验记录为准；Lab7–Lab9 涉及磁盘镜像的测试使用对应阶段生成的 `disk.img`。Lab9 的最终官方与自主测试基线为提交 `32bdf52`，后续 `b0d169e` 保存日志/截图，`40dff14`、`ee00a63`、`07a157b` 只增加报告、Spec 材料和文档修订；已用 `git diff --quiet 32bdf52..HEAD -- src Makefile common.mk` 确认最终源码与测试基线一致。
 
 ### 7.2 各阶段功能测试汇总
 
@@ -691,18 +691,18 @@ sequenceDiagram
 | Lab6 自主测试 | 无子进程 `wait` 返回 -1；创建 31 个子进程占满 32 个 PCB；满表额外 `fork` 返回 -1；逐个 `wait` 校验 PID/退出码 42；回收后 `wait` 再返回 -1；再次 fork 复用 PCB；连续 100 轮 `fork/exit/wait` | `create_31_children`、`fork_when_full`、`wait_reap_children`、`wait_after_reap`、`fork_after_reap`、`repeat_100_cycles` 均 `PASS`，最终 `self-test: ALL PASS` | [self-test.md](docs/lab-6需提交文件/tests/self-test.md)、[self-test.png](docs/lab-6需提交文件/tests/self-test.png)；固定等待 10 ticks 不严格证明全部子进程在该时刻已为 ZOMBIE，额外 fork 返回 -1 验证表满；独立临时插桩曾观测到 31 个 ZOMBIE，但不属于测试程序输出 |
 | Lab7 自主测试 | 临时将 `N_BUFFER` 设为 `N_BUFFER_TEST=8` 时分配数据块 1067/inode 0，持有 8 个活跃 buffer 5000–5007，验证第 9 个请求返回 -1、`flush` 不回收活跃 buffer、满表时 bitmap 释放/打印/分配失败传播为 -1、归还一个 buffer 后原 bit 仍置位、重试释放与重复释放、flush 持久化和重新申请复用 | 第 9 个请求 `num = -1`；满表 bitmap 操作均返回 -1 并打印 `buffer_get failed`；重试释放为 0、重复释放为 -1；flush 后位图仍为空；重新分配 1067/0；`self-test fails: 0`、`self-test: ALL PASS` | [self-test.md](docs/lab-7需提交文件/tests/self-test.md)、[self-test.png](docs/lab-7需提交文件/tests/self-test.png)；临时修改 `N_BUFFER`，不改变正式默认配置；同进程重复获取/跨进程等待等历史专项测试 `self_reget_test`、`indirect_bitmap_test`、`cross_proc_test`、`bitmap_status_test`、`alloc_exhaust_test` 见 [Lab7 报告](docs/lab-7.md) 与 AI 记录，不属于本正式自测输出的子项 |
 | Lab8 自主测试 | 创建数据 inode，按逻辑块写入 0–2058 共 2059 个数据块；覆盖直接→一级、一级内跨索引块、一级→二级三个边界读取；解除引用后重新加载元数据；删除并检查 inode/data bitmap 恢复 | `size=8433664`、`data_blocks=2059 index_blocks=4`；三个 4 字节跨块读取均 `PASS`；`inode bitmap restored: PASS`、`data bitmap restored: PASS`；`self-test: ALL PASS` | [self-test.log](docs/lab-8-test-logs/self-test.log)、[self-test.md](docs/lab-8需提交文件/tests/self-test.md)；写入按逻辑块完整写入，不直接声称验证单次跨块写入；未清空 Buffer Cache，重新加载不能单独证明实际 VirtIO 磁盘重读 |
-| Lab9 自主测试 | `test_fd_full.c`：初始 `/fd_full_test` 不存在与标准流可用；填满 fd 3–9；满表 16 次 dup 返回 -1 且已有 fd 可用；满表 `OPEN_CREATE` 失败且无路径残留；释放 fd3 后只读打开仍失败；再次 CREATE 复用 fd3；写 18 字节、`LSEEK_SET 0`、读回逐字节匹配且 `read` 不补 NUL（`0xAA` 哨兵）；fstat size/offset=18；unlink/close 后路径不可访问、fd 可复用、stdout/stderr 正常 | 15 条 `PASS`，`FD_FULL_TEST_PASS`，父进程 `======== test sucess ========` | [self-test.log](docs/lab-9-test-logs/self-test.log)、[self-test.md](docs/lab-9需提交文件/tests/self-test.md)、[self-test.png](docs/lab-9需提交文件/tests/self-test.png)；用户态黑盒无法直接读取内核 `file.ref`/`inode.ref`/`nlink` 或磁盘位图，不能据此宣称所有内部资源无泄漏 |
+| Lab9 自主测试 | `test_fd_full.c`：初始 `/fd_full_test` 不存在与标准流可用；填满 fd 3–9；满表 16 次 dup 返回 -1 且已有 fd 可用；满表 `OPEN_CREATE` 失败且无路径残留；释放 fd3 后只读打开仍失败；再次 CREATE 复用 fd3；写 18 字节、`LSEEK_SET 0`、读回逐字节匹配且 `read` 不补 NUL（`0xAA` 哨兵）；fstat size/offset=18；unlink/close 后路径不可访问、fd 可复用、stdout/stderr 正常 | 15 条 `PASS`，`FD_FULL_TEST_PASS`，父进程 `======== test sucess ========` | [self-test.log](docs/lab-9-test-logs/self-test.log)、[self-test.md](docs/lab-9需提交文件/tests/self-test.md)、[self-test.png](docs/lab-9需提交文件/tests/self-test.png)；用户态黑盒测试未直接读取内核 `file.ref`/`inode.ref`/`nlink` 或磁盘位图，结论限于可观察行为，不覆盖所有内部资源是否泄漏 |
 
 **可靠性与测试性质区分**
 
 - **正式留证**：Lab8/Lab9 的官方测试与自主测试日志、截图、测试文档保存在 `docs/lab-8-test-logs/`、`docs/lab-9-test-logs/` 和对应 `tests/` 目录；Lab4–Lab7 的 `tests/` 保存提交截图和测试说明。每个结论均可回溯到报告/日志/截图，而非仅凭 `test sucess` 横幅。
 - **临时定向/插桩测试**：Lab2 双核并发页分配/释放、Lab3 双核 tick 与长 UART 输入、Lab4 时钟标记、Lab5 页表复制/销毁、Lab6 SIE 中断状态对照与进程表状态插桩、Lab7 用户栈内核拷贝回归与 `self_reget_test`/`cross_proc_test`/`bitmap_status_test`/`alloc_exhaust_test` 等 buffer/bitmap 专项、Lab8 宿主 pthread inode 竞态窗口测试、Lab9 阶段 0–4 内核级测试和坏 ELF/用户缓冲区测试均在独立临时副本中执行，具体输出记录在 [`docs/ai-usage.md`](docs/ai-usage.md) 对应记录和 [Lab7 报告](docs/lab-7.md) 等阶段报告中；这些测试代码未作为正式测试程序保留。
-- **静态代码审查**：scause 截断、fork 锁序、sleeplock 读取竞态、`file_open` 顺序、ELF 入口权限、目录项编号校验、syscall 表边界等问题先由源码核对发现，再通过定向测试验证，不把静态分析说成动态测试结果。
+- **静态代码审查**：scause 截断、fork 锁序、sleeplock 读取竞态、`file_open` 顺序、ELF 入口权限、目录项编号校验、syscall 表边界等问题先由源码核对发现，再通过定向测试验证；静态审查结论与动态测试结果分开记录。
 - **测试局限**：有限次数通过不能证明“绝对无泄漏、无死锁或完全正确”。Lab6 自测的 100 轮过程未直接覆盖所有 mmap 资源组合；Lab7/Lab9 自测在用户态无法直接观察内核内部计数；官方测试未覆盖所有非法 fd、全局 `N_FILE=128` 与进程 `N_OPEN_FILE_PER_PROC=10` 组合错误分支、所有畸形 ELF 与并发故障注入。现有证据证明的是已列出的正常路径、边界场景和定向故障路径。
 
 ### 7.5 性能评估
 
-**实测数据现状**：仓库现有材料主要记录功能正确性、资源复用和稳定性测试结果，没有完整的性能基准测试数据，包括：没有统一的可复现吞吐量、延迟、缓存命中率、周期数或重复次数统计；没有与基线内核或其他实现的对照实验。因此本文不提供虚构的吞吐量、延迟、命中率、加速比或百分比，也不将“通过了多少次检查”“磁盘 5 GiB”“空闲页 909/31333”当作性能指标。
+**实测数据现状**：目前尚未开展统一环境下的性能基准测试，以下分析主要基于源码结构、算法复杂度和资源管理方式。现有材料没有统一可复现的吞吐量、延迟、缓存命中率、周期数或重复次数统计，也没有与基线内核或其他实现的对照实验；因此不列出未经测量的吞吐量、延迟、命中率、加速比或百分比，也不将“通过了多少次检查”“磁盘 5 GiB”“空闲页 909/31333”当作性能指标。
 
 **基于源码的定性分析（非实测结论）**
 
@@ -710,7 +710,7 @@ sequenceDiagram
 | --- | --- | --- |
 | 物理页分配/释放（`pmem_alloc/free`） | 加锁后摘除/插入链表头，单次 O(1)；初始化按页建链 O(总页数) | 每个区域一把全局自旋锁；高并发时锁竞争；耗尽直接 panic，没有回收/交换 |
 | 页表访问与映射（`vm_getpte/mappages`） | Sv39 固定 3 级，查询 O(3) 次内存访问；按页映射/解除 O(页数) | 每次启用/切换页表执行 `sfence_vma`；没有 ASID/PCID 或 TLB shootdown 优化 |
-| 进程调度（`proc_scheduler`） | 每次选择最多扫描 `N_PROC=32` 个 PCB，命中一个后切出；O(N_PROC) 次锁检查 | 每 CPU 轮转起点避免低槽位饿死，但仍是简单时间片轮转，无优先级/负载均衡；时钟 tick 约 0.1 s，时间粒度较粗 |
+| 进程调度（`proc_scheduler`） | 每次选择最多扫描 `N_PROC=32` 个 PCB，命中一个后切出；O(N_PROC) 次锁检查 | 每 CPU 独立轮转扫描起点，缓解固定起点造成的低编号槽位偏好及高编号进程饥饿问题，但不构成严格的公平性或无饥饿保证；仍是简单时间片轮转，无优先级/负载均衡；时钟 tick 约 0.1 s，时间粒度较粗 |
 | 进程复制（`proc_fork`） | 复制父进程用户页、栈、mmap 页并深拷贝 mmap 链表，O(已映射页数 + 区域数) | 无写时复制，创建进程的内存复制成本随地址空间线性增长；`proc_fork` 仅在无空闲 PCB 时返回 -1，启动子进程资源分配后的内存/节点失败会 panic，未实现部分初始化回滚 |
 | Buffer Cache（`buffer_get/put`） | 命中/未命中均需线性扫描 active/inactive 链表，最坏 O(N_BUFFER)（默认 16384 个节点）；命中后免磁盘读，未命中触发一次块 I/O | 未使用哈希索引；`lk_buf_cache` 为全局锁，命中扫描和链表操作会串行化两个 CPU；每个 buffer 睡眠锁允许多个不同块 I/O 并发，但 `N_BUFFER=16384` 物理页缓存占用可达 64 MiB；`buffer_freemem` 线性扫描非活跃链表 |
 | inode 缓存与索引（`inode_get/locate_*`） | inode 缓存线性扫描 `N_INODE=64`；直接索引 O(1) 查 `index[0..9]`，一级/二级间接每层需 `buffer_get` 索引块（最坏 1/2 次额外块访问）；读写按块分段 | 每个 inode 一把睡眠锁串行化元数据与数据读写；`lk_inode_cache` 短临界区；无 inode 哈希表、预读或目录索引；大文件顺序访问每块可能命中缓存但索引块/数据块读写仍受磁盘同步 I/O 约束 |
@@ -753,6 +753,8 @@ git clone https://gitee.com/hui242435/huikernel.git
 cd huikernel
 git checkout lab-9
 ```
+
+`master` 是仓库默认展示分支，根目录 `README.md` 提供项目总览与演示入口；`lab-9` 是课程实验最终累积版本，保留原始实验指导书及 Lab9 提交材料。上述命令检出 `lab-9` 后构建；若只需阅读项目总览，直接查看 `master` 的 `README.md` 即可。
 
 若使用已有工作副本，确认当前分支/提交包含 Lab1–Lab9 累积成果后执行：
 
@@ -837,17 +839,19 @@ make run
 make debug
 ```
 
-在另一个终端启动 RISC-V 调试器（若使用 `gdb-multiarch`）并按需连接 QEMU：
+在另一个终端启动 RISC-V 调试器（若使用 `gdb-multiarch`），在 Shell 中计算端口后用 `-ex` 显式设置架构并连接 QEMU：
 
 ```sh
-PORT=$(expr $(id -u) % 5000 + 25000)
-gdb-multiarch target/kernel/kernel-qemu.elf
-# 在 GDB 内执行：
-# (gdb) set architecture riscv:rv64
-# (gdb) target remote 127.0.0.1:$PORT
+PORT=$(expr "$(id -u)" % 5000 + 25000)
+
+gdb-multiarch -nx target/kernel/kernel-qemu.elf \
+  -ex "set architecture riscv:rv64" \
+  -ex "target remote 127.0.0.1:${PORT}"
 ```
 
-`Makefile` 在检测到 `qemu-system-riscv64` 支持 `-gdb` 时使用 `-gdb tcp::PORT`，否则回退到 `-s -p PORT`；本项目验证环境为 QEMU 5.1.0。仓库 `.vscode/launch.json` 中写有固定调试端口 26000，如使用 VS Code 调试，请按当前用户计算出的 `GDBPORT` 调整端口，或在 GDB 命令行连接。调试结束后可在 GDB 中断开并终止 QEMU，再执行 `make clean` 清理构建产物。
+`Makefile` 的 `GDBPORT` 同样按 `uid % 5000 + 25000` 计算；`make debug` 生成的根目录 `.gdbinit` 由 `.gdbinit.tmpl-riscv` 替换 `:1234` 端口得到，模板包含 `set confirm off`、`set architecture riscv:rv64`、`target remote`（默认注释）以及 `symbol-file kernel-qemu` 等旧配置。`-nx` 用于避免自动加载可能存在的旧 `.gdbinit` 或用户初始化配置，改为在命令行显式加载 `target/kernel/kernel-qemu.elf`、设置架构并连接端口。
+
+`Makefile` 在检测到 `qemu-system-riscv64` 支持 `-gdb` 时使用 `-gdb tcp::PORT`，否则回退到 `-s -p PORT`；本项目验证环境为 QEMU 5.1.0。仓库 `.vscode/launch.json` 中写有固定调试端口 26000，与按用户 ID 动态计算的 `GDBPORT` 可能不一致；如使用 VS Code 调试，请按当前用户计算出的 `GDBPORT` 调整端口，或在 GDB 命令行连接。调试结束后可在 GDB 中断开并终止 QEMU，再执行 `make clean` 清理构建产物。
 
 ### 8.6 清理
 
@@ -884,7 +888,7 @@ HuiKernel 是课程与竞赛用途的小型教学内核，与成熟通用操作�
 
 ### 10.2 Spec、反思、提示词与自主测试
 
-| 实验 | 前置 Spec 副本 | Spec 提交模板 | 协作摘要 | 反思 | 自主测试 |
+| 实验 | 前置Spec 副本 | Spec 提交模板 | 协作摘要 | 反思 | 自主测试 |
 | --- | --- | --- | --- | --- | --- |
 | Lab4 | [前置Spec.md](docs/lab-4需提交文件/前置Spec.md) | [Spec提交模板.md](docs/lab-4需提交文件/Spec提交模板.md) | [prompts.md](docs/lab-4需提交文件/prompts.md) | [reflection.md](docs/lab-4需提交文件/reflection.md) | [self-test.md](docs/lab-4需提交文件/tests/self-test.md) |
 | Lab5 | [前置Spec.md](docs/lab-5需提交文件/前置Spec.md) | [Spec提交模板.md](docs/lab-5需提交文件/Spec提交模板.md) | [prompts.md](docs/lab-5需提交文件/prompts.md) | [reflection.md](docs/lab-5需提交文件/reflection.md) | [self-test.md](docs/lab-5需提交文件/tests/self-test.md) |
@@ -903,6 +907,13 @@ HuiKernel 是课程与竞赛用途的小型教学内核，与成熟通用操作�
 - Lab4–Lab8 的截图、测试说明与提交材料分别位于 `docs/lab-4需提交文件/tests/`–`docs/lab-8需提交文件/tests/`，各 Lab 的报告通过相对链接引用。
 - AI 使用记录：[Lab1–Lab3 大模型使用情况说明](docs/ai-usage-lab1-3.md)、[Lab4–Lab9 AI 使用台账](docs/ai-usage.md)；代表性提示词摘要见各 Lab 的 `prompts.md`，问题反思见各 Lab 的 `reflection.md`。
 
+### 10.4 原始实验指导材料
+
+- [Lab9 原始实验指导书](https://gitee.com/hui242435/huikernel/blob/lab-9/README.md)
+- [ECNU OSLab 2026 教师仓库](https://gitee.com/liu-yan-0221/ecnu-oslab-2026-task)
+
+原指导书已经完整保留在 `lab-9` 分支，无需在 `master` 重复复制；`master` 默认展示本项目的总结性 `README.md`。
+
 ## 11. 基础版本、来源与增量贡献
 
 ### 11.1 课程体系与教师仓库
@@ -917,14 +928,14 @@ HuiKernel 是课程与竞赛用途的小型教学内核，与成熟通用操作�
 - 分阶段源码骨架、公共类型与接口声明、部分硬件相关初始化和辅助函数；文档中明确提到的教师提供内容包括 `src/kernel/fs/virtio.c` 的 VirtIO 驱动基础、`mkfs` 初始磁盘布局与工具，以及 `src/kernel/proc/exec.c` 中 `load_segment`、`prepare_heap`、`prepare_stack` 等 helper；具体逐文件边界以教师各 Lab 分支为准；
 - 官方测试程序与预期结果（`src/user/test_1.c`–`test_4.c`、Lab4–Lab9 阶段的专题测试与提交模板）。
 
-教师提供的实验指导书、测试、类型定义、骨架和工具仍属于其原有来源；本项目不声称对它们拥有原创权，也没有将它们重新标记为原创。教师仓库根 `LICENSE` 与本项目根 `LICENSE` 均为 GPL-2.0 文本（字节级一致，见第 13 节）。
+教师提供的实验指导书、测试、类型定义、骨架和工具仍属于其原有来源，不纳入本项目原创贡献。教师仓库根 `LICENSE` 与本项目根 `LICENSE` 均为 GPL-2.0 文本（字节级一致，见第 13 节）。
 
 ### 11.2 本项目完成的增量
 
 在上述基础版本上，本项目完成了：
 
 - **课程 TODO 与核心实现**：Lab1–Lab9 各阶段的启动/锁/输出、物理内存与页表、Trap/时钟/UART/PLIC、用户进程与系统调用、虚拟内存/堆栈/mmap、多进程调度与生命周期、磁盘/Buffer Cache/bitmap、inode/多级索引/目录/路径、文件对象/设备/ELF/22 个系统调用等实现与模块整合；
-- **系统整合与调试**：把各阶段独立验证的代码接入最终 `lab-9` 全系统，处理 `fs_init` 的首进程可睡眠上下文、标准 fd/cwd 初始化、进程文件资源回收、ELF 装载与新进程文件系统接口等跨模块问题；
+- **系统整合与调试**：把各阶段独立验证的代码接入最终 `lab-9` 全系统，处理 `fs_init` 的首进程可睡眠上下文、标准 fd/cwd 初始化、进程文件资源回收、ELF 装载与进程文件系统资源接口等跨模块问题；
 - **健壮性与缺陷修复**：修复 `scause` 截断、调度中断状态、内核拷贝用户栈扩页、Buffer Cache 自死锁/耗尽、bitmap 错误传播、inode 并发删除竞争、超长路径与越界 inode 编号、目录逻辑偏移、全局/进程 file 表耗尽副作用、父子目录 `nlink`、ELF 入口权限、用户 read/write 缓冲区检查，以及教师 `mkfs` 的 32 位偏移溢出和 `block_read` 误用 `write` 等；
 - **测试与文档**：执行官方测试与自主边界测试，保存 Lab8/Lab9 真实串口日志与截图，撰写 Lab1–Lab9 实验报告、Spec 提交材料、反思、AI 台账与本文档。
 
@@ -932,19 +943,27 @@ HuiKernel 是课程与竞赛用途的小型教学内核，与成熟通用操作�
 
 ### 11.3 与 xv6 等开源项目的关系
 
-仓库源码中未发现除教师指导书对 `.gdbinit.tmpl-riscv` 的说明外的 xv6 直接复制声明、版权头或整文件拷贝证据；`Makefile`/`mkfs`/内核目录结构带有课程自定义封装，不能仅因课程推荐阅读 xv6 就认定本项目复制了 xv6 代码。若教师骨架中的部分硬件/驱动代码参考了 xv6 或其他公开材料，其来源、用途和许可应以教师仓库说明及作者核对为准；本 README 不将其宣称为本项目原创，也不虚构许可归属。任何新增引用第三方代码的提交应补充来源与许可说明后再纳入发布。
+仓库源码中未发现除教师指导书对 `.gdbinit.tmpl-riscv` 的说明外的 xv6 直接复制声明、版权头或整文件拷贝证据；`Makefile`/`mkfs`/内核目录结构带有课程自定义封装，课程推荐阅读 xv6 不构成代码复制证据。若教师骨架中的部分硬件/驱动代码参考了 xv6 或其他公开材料，其来源、用途和许可以教师仓库说明及作者核对为准，不纳入本项目原创贡献。后续如引入第三方代码，应在对应位置补充来源与许可说明后再纳入发布。
 
 ## 12. AI 辅助开发说明
 
-本项目的 AI 协作方式与记录如下。依据仓库记录与作者提供的实际分工，**Claude Code + DeepSeek-V4.1-Flash** 是主要编程代理客户端与主要模型，承担了绝大部分新增代码的生成与实现、骨架整合、重构、错误修复、编译与测试执行、实验材料及技术文档整理等工作；现有 `docs/ai-usage.md` 中 `AI-20261219-03` 至 `AI-20261223-23` 的 Lab4–Lab9 记录可核对工具、模型、场景、修改、验证与记录编号，`docs/ai-usage-lab1-3.md` 则概括说明 Lab1–Lab3 多数代码由大模型辅助撰写/生成，未逐条记录每次模型与对话。**ChatGPT 对话端**（据作者提供的实际工作方式及 Lab8/Lab9 既有披露）用于开发流程规划、实验任务分析、设计方案讨论、前置 Spec 决策建议、提示词设计、远程仓库代码审查、问题定位、修复建议及阶段性完整性检查；仓库内现有文字仅概括提到“使用 ChatGPT 对话端辅助”，上述更细分工以作者说明为准，具体模型/版本与逐条对话未在仓库中单独归档，不能为每项产出编造精确归属或提交记录。**项目作者**负责阶段任务组织、开发流程安排、教师仓库与作业仓库管理、上下文提供、AI 工具协调、方案选择及提交管理；其他人工设计、独立编码、人工测试或人工审查仅在确有对应记录时才会作为人工贡献描述，历史提交缺失的披露块在最终汇报中列为待补充事项。AI 成果与交互记录见 [`docs/ai-usage-lab1-3.md`](docs/ai-usage-lab1-3.md)、[`docs/ai-usage.md`](docs/ai-usage.md)、各 Lab 的 [`prompts.md`](docs/lab-9需提交文件/prompts.md) 与 [`reflection.md`](docs/lab-9需提交文件/reflection.md)；仓库保存的是可核验的提示/答复摘要和验证记录，不是完整原始聊天导出，完整原材料及未归档对话的保存范围需由作者确认。
+本项目的 AI 协作分工、记录完整性与可核验范围如下，分工依据仓库记录与作者说明整理。
+
+**Claude Code + DeepSeek-V4.1-Flash。** 作为主要编程代理客户端与主要模型，承担绝大部分新增代码的生成与实现，以及骨架整合、重构、调试、测试执行和文档整理。`docs/ai-usage.md` 按稳定编号记录了 Lab4–Lab9 与项目文档维护过程中的工具、模型、场景、修改、验证与提交关联（包括 `AI-20261219-03` 至 `AI-20261224-02`）；`docs/ai-usage-lab1-3.md` 概括说明 Lab1–Lab3 多数代码由大模型辅助撰写或生成，未逐条记录每次模型与对话。
+
+**ChatGPT。** 据作者提供的实际工作方式及 Lab8/Lab9 既有披露，ChatGPT 对话端参与开发流程规划、技术设计讨论、前置Spec 决策建议、提示词设计、远程代码审查、问题定位、修复建议和阶段性完整性检查。仓库内现有文字仅概括提到“使用 ChatGPT 对话端辅助”，更细分工依据作者说明；具体模型/版本与逐条对话未完整归档，现有证据不足以将每项产出精确归属到具体对话或提交。
+
+**项目作者。** 负责开发任务组织、工作流程安排、教师仓库与作业仓库管理、上下文提供、AI 工具协调、方案选择与提交管理。其他人工设计、独立编码、人工测试或人工审查仅在存在对应记录时计入人工贡献。部分早期提交缺少结构化 AI 辅助说明，早期交互记录亦不完整；现有仓库保存了主要 AI 协作任务、提示与答复摘要及相关验证记录，并非完整原始聊天导出，相关原件与未归档对话的保存范围尚待作者确认。
+
+AI 成果与交互记录见 [`docs/ai-usage-lab1-3.md`](docs/ai-usage-lab1-3.md)、[`docs/ai-usage.md`](docs/ai-usage.md)、各 Lab 的 [`prompts.md`](docs/lab-9需提交文件/prompts.md) 与 [`reflection.md`](docs/lab-9需提交文件/reflection.md)。
 
 ## 13. 开源许可与致谢
 
 ### 13.1 许可证核实
 
 - 仓库根目录 [`LICENSE`](LICENSE) 为 **GNU General Public License v2.0** 完整文本，与教师仓库 `other/lab9` 分支的 `LICENSE` 经 SHA-256 比对一致；仓库当前未在单个源文件头部附加单独版权/许可声明。源代码在现有仓库分发范围内遵循根 `LICENSE`，包括本组对源码的修改。
-- 教师提供的实验指导书、README、Spec、类型定义、骨架、驱动基础、测试和构建工具属于教师仓库材料，其版权和许可应以其原始仓库与作者说明为准；本项目不得将教师提供的全部文档或测试重新授权为 CC BY-SA 4.0，也不能假定 `前置Spec.md`、`Spec提交模板.md` 等课程材料的版权归属于本项目。
-- 本项目的原创文档（包括本 README、实验报告与过程性材料中由本项目撰写的部分）计划按作者提供的操作系统设计赛华东区域赛要求采用 **CC BY-SA 4.0**（赛事细则未在仓库单独存档）；但仓库目前尚无独立的 CC BY-SA 4.0 文档许可证文件或逐文档授权声明，**该授权范围需要项目作者在赛事提交前确认并补充正式声明**。在作者确认前，本文不改变现有 `LICENSE`，也不宣称已完成文档许可合规。
+- 教师提供的实验指导书、README、Spec、类型定义、骨架、驱动基础、测试和构建工具属于教师仓库材料，其版权和许可以原始仓库与作者说明为准；这些材料不纳入本项目对原创文档的 CC BY-SA 4.0 授权范围，`前置Spec.md`、`Spec提交模板.md` 等课程材料亦不视为本项目原创。
+- 本项目的原创文档（包括本 README、实验报告与过程性材料中由本项目撰写的部分）计划按作者提供的操作系统设计赛华东区域赛要求采用 **CC BY-SA 4.0**（赛事细则未在仓库单独存档）；仓库目前尚无独立的 CC BY-SA 4.0 文档许可证文件或逐文档授权声明，**该授权范围需要项目作者在赛事提交前确认并补充正式声明**。在作者确认并补充正式声明前，仓库现有 `LICENSE` 保持不变，原创文档的 CC BY-SA 4.0 授权尚待正式确认。
 - 未发现教师提供材料之外的额外第三方源码副本；若后续引入任何外部代码/文档，应在对应文件位置标明来源、作者、用途和许可证，并保留原有版权声明。
 
 ### 13.2 致谢

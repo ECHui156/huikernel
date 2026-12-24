@@ -1375,6 +1375,22 @@
 - **遗留与待作者确认（详见最终报告）**：本仓库尚无独立 CC BY-SA 4.0 文档许可文件/声明，需作者确认原创文档范围并补齐正式授权；早期 14 个项目提交（不含教师初始提交 `00f7ec8`）正文没有结构化 `AI 辅助说明`，Lab1–Lab3 仅有 `docs/ai-usage-lab1-3.md` 概括记录，ChatGPT 对话端具体模型/版本与逐条交互未归档，相关历史不能擅自改写，建议按赛事要求补充披露方案与原件索引；仓库缺少逐文件来源标注以及竞赛设计文档/答辩 PPT 成品。
 - **关联**：本记录 `AI-20261224-01`；相关记录 `AI-20261223-23`；分支 `master`（与 `lab-9` 同指提交 `07a157b`）；文件 `README.md`、`docs/ai-usage.md`；本轮尚未创建提交。
 
+### AI-20261224-02 · 2026-12-24 · 修正 README 技术细节、复现说明与表述
+
+- **版本与范围**：`master` 分支，起点提交 `52f4ecf`（其 `src/`、`Makefile`、`common.mk` 与 `lab-9` 的 `07a157b` 及测试基线 `32bdf52` 一致）；本轮仅修改根目录 `README.md` 并追加本台账记录，未修改 `src/`、`Makefile`、`common.mk`、测试、实验报告、Spec、历史记录或 `LICENSE`，未切换分支，未重新构建或运行 QEMU；按用户授权仅暂存、提交并推送作业仓库 `master`。
+- **工具与模型**：Claude Code；实际模型 DeepSeek-V4.1-Flash。修改完成后使用 Claude Code 同模型只读复审子任务进行独立检查。
+- **场景与输入**：用户要求对 `master` 的总结性 `README.md` 做纯文档修订，保留现有 13 个章节、5 张 Mermaid 图、技术细节、测试证据与整体结构；须修正 8 项技术问题（`sys_read/sys_write` 参数顺序与 `test_1` 标准流封装、Lab3 不得提前归属抢占调度、`SYS_open/SYS_link` 能力边界、ELF 装载顺序与 `exec` 保留当前进程身份、7.5 调度轮转起点方向、GDB 端口命令与 `-nx`、7.1 Lab9 测试环境与 Lab7–Lab9 `disk.img` 范围、页故障 12/13/15 说明），并增加 10.4 原始实验指导材料、整理第 12 章 AI 分工、客观化措辞、保留 GPL-2.0 与 CC BY-SA 4.0 待确认边界、明确 `master` 展示分支与 `lab-9` 最终累积版本，复审后仅提交 `README.md` 与 `docs/ai-usage.md` 并推送作业仓库 `master`。用户说明其提供的审查与修订建议来自 ChatGPT 对上一版 README 的审查；未提供原始 ChatGPT 对话、具体模型/版本、日期或逐条消息，本轮也未直接调用 ChatGPT，故此处仅记录为“作者转述的 ChatGPT 审查建议来源”，不虚构对话内容。
+- **AI 成果**：
+  - 只读核对源码与历史：`src/user/test_1.c:14-18`、`src/user/help.c:44-56`、`src/user/syscall.c:106-117` 与 `src/kernel/syscall/sysfunc.c:403-448` 确认标准流封装及 `sys_read/sys_write(fd, len, addr)` 参数顺序；`git show lab-3:src/kernel/trap/trap_kernel.c` 仅更新 `ticks` 并清除 SSIP、不含 `proc_yield`，`lab-6` 才引入抢占调度与 `sched_next`；`src/kernel/fs/fs.c:32-94` 确认 `file_open` 校验模式、允许打开普通文件/目录/设备并按需创建普通数据文件，`src/kernel/fs/dentry.c:729-786` 确认 `path_link` 禁止目录但未限定源 inode 必须为普通文件；`src/kernel/proc/exec.c:125-221` 确认从 `prepare_heap` 到入口范围/PTE 检查、`prepare_stack`、设置新 trapframe、唯一提交点及释放旧资源的顺序；`src/kernel/trap/trap_user.c:64-85` 与 `src/kernel/trap/trap_kernel.c:38-41` 确认 13/15 号页故障处理仅限合法用户栈扩展；`Makefile:54-61,129-130`、`.gdbinit.tmpl-riscv` 与 `.vscode/launch.json` 确认 `GDBPORT` 计算、动态端口与旧 `.gdbinit` 配置；`docs/lab-7.md` 测试环境与 Lab7–Lab9 历史确认 `disk.img` 使用边界；Lab9 源码基线用 `git diff --quiet 32bdf52..HEAD -- src Makefile common.mk` 复核为无差异。
+  - `README.md`：逐项修正上述 8 项技术问题，包括第五章标准流调用与参数顺序、`SYS_open`/`SYS_link` 描述、页故障 12/13/15 区分、ELF 装载顺序与当前进程身份、第 6.1 节标题及 7.5 调度方向、7.1 测试环境边界、GDB `-nx`/`-ex` 命令；新增 10.4 原始实验指导材料与教师仓库链接；明确 `master` 展示分支与 `lab-9` 最终累积版本；将 7、11、12、13 章防御性措辞改为客观的项目文档表述，保留 GPL-2.0、教师材料来源与 CC BY-SA 4.0 待确认边界；第 12 章按 Claude Code + DeepSeek-V4.1-Flash、ChatGPT、项目作者分为三个独立段落；未改变代码规模、测试结果、提交归属及第六章 8 个工程改进案例。
+  - 只读独立复审：复核 8 项技术问题与源码及历史分支一致，确认 13 个编号章节、5 张 Mermaid 图、200 个本地相对链接、13 个目录锚点、38 个围栏标记与表格格式正常，未发现新增虚构测试/性能数据或教师/AI 披露遗漏；复审指出 README 对 `AI-20261224-02` 的引用需由本记录闭合，已在本条追加。
+- **人工处置**：作者提供 ChatGPT 审查建议、8 项技术问题、文档结构要求、范围限制及提交推送授权；Claude Code 仅进行文档修订与只读核对，未修改源码、测试、构建脚本、既有实验材料或许可证；按授权仅提交并推送 `master`，未改其他分支、未强制推送、未重写历史。
+- **验证**：
+  - 源码/历史核对：上述关键文件行与 `git show lab-3:src/kernel/trap/trap_kernel.c`、`git show lab-6:src/kernel/proc/proc.c` 实查；`git diff --quiet 32bdf52..HEAD -- src Makefile common.mk` 返回 0。
+  - Markdown/引用检查：README 971 行、24,240 个中文字符，13 个编号章节、5 张 Mermaid 图、38 个围栏标记（配平）、200 个本地相对链接全部存在、13 个目录 TOC 锚点匹配、表格列数一致、无行尾多余空白；新增的两个 Gitee 外部链接返回 HTTP 200；`git diff --check` 返回 0。
+  - 范围检查：`git diff --quiet -- src Makefile common.mk docs/lab-8-test-logs docs/lab-9-test-logs docs/lab-9需提交文件/tests LICENSE` 返回 0；`git status --short` 在追加本记录后仅显示 `README.md` 与 `docs/ai-usage.md` 修改；本轮未运行构建或 QEMU（纯文档修订）。
+- **关联**：本记录 `AI-20261224-02`；相关记录 `AI-20261224-01`、`AI-20261223-23`；分支 `master`；起点提交 `52f4ecf`；作业仓库 `https://gitee.com/hui242435/huikernel`；文件 `README.md`、`docs/ai-usage.md`；提交与推送结果以实际 Git 记录为准，不在此预造 SHA。
+
 ### 记录 N：<任务名称>
 
 - **日期**：
