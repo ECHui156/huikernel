@@ -1,3 +1,23 @@
+/*
+ * HuiKernel
+ *
+ * 基础来源：ECNU OSLab 2026 课程实验框架（Lab5 起阶段性框架）
+ * 上游仓库：https://gitee.com/liu-yan-0221/ecnu-oslab-2026-task
+ * 上游文件：src/kernel/syscall/sysfunc.c（other/lab9 @ a5b97aa）
+ * 参考版本：a5b97aa
+ *
+ * 本文件由 HuiKernel 项目组在上述基础上修改。
+ * 修改记录（依据 Git 提交历史）：
+ *   2026-12-20  合入 Lab5/Lab6 骨架，实现 brk/mmap/munmap 与进程、时钟系统调用。
+ *   2026-12-21  实现 Lab6 进程与时钟系统调用，合入 Lab7 骨架。
+ *   2026-12-22  实现 Lab7 buffer/bitmap 测试接口与失败传播，修复用户栈拷贝与失败路径。
+ *   2026-12-23  合入 Lab9 骨架，实现 exec、文件、目录、设备系统调用与用户地址检查，补充入口权限、fd 表耗尽及 nlink 边界修复。
+ *   2026-12-24  补充来源及修改声明。
+ *
+ * 许可：GNU General Public License v2.0，见仓库根目录 LICENSE。
+ * 详细来源及增量说明：docs/SOURCE-ATTRIBUTION.md
+ */
+
 #include "mod.h"
 #include "../proc/method.h"
 

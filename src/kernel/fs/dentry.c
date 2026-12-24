@@ -1,3 +1,21 @@
+/*
+ * HuiKernel
+ *
+ * 基础来源：ECNU OSLab 2026 课程实验框架（Lab8 起阶段性框架）
+ * 上游仓库：https://gitee.com/liu-yan-0221/ecnu-oslab-2026-task
+ * 上游文件：src/kernel/fs/dentry.c（other/lab9 @ a5b97aa）
+ * 参考版本：a5b97aa
+ *
+ * 本文件由 HuiKernel 项目组在上述基础上修改。
+ * 修改记录（依据 Git 提交历史）：
+ *   2026-12-22  合入教师 Lab8 骨架；实现目录项查找、创建、删除、遍历与绝对路径解析。
+ *   2026-12-23  修复路径截断和目录项编号校验；实现相对路径、硬链接、父子目录 nlink、目录连续读逻辑偏移及已删除 cwd 边界。
+ *   2026-12-24  补充来源及修改声明。
+ *
+ * 许可：GNU General Public License v2.0，见仓库根目录 LICENSE。
+ * 详细来源及增量说明：docs/SOURCE-ATTRIBUTION.md
+ */
+
 #include "mod.h"
 
 extern super_block_t sb;
@@ -326,6 +344,7 @@ uint32 dentry_logical_size(inode_t *ip)
 	return count * (uint32)sizeof(dentry_t);
 }
 
+/* 以下 dentry_print 由 ECNU OSLab 2026 Lab8 框架提供。 */
 /* 输出目录中所有有效目录项的信息 (for debug) */
 void dentry_print(inode_t *ip)
 {
@@ -353,6 +372,7 @@ void dentry_print(inode_t *ip)
 	printf("\n");
 }
 
+/* 以下 get_element 由 ECNU OSLab 2026 Lab8 框架提供；路径解析实现由 HuiKernel 项目组基于教师接口完成。 */
 /*------------------从文件名到文件路径-----------------*/
 
 /*

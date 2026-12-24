@@ -1,9 +1,27 @@
+/*
+ * HuiKernel
+ *
+ * 基础来源：ECNU OSLab 2026 课程实验框架（Lab9 起阶段性框架）
+ * 上游仓库：https://gitee.com/liu-yan-0221/ecnu-oslab-2026-task
+ * 上游文件：src/kernel/fs/device.c（other/lab9 @ a5b97aa）
+ * 参考版本：a5b97aa
+ *
+ * 本文件由 HuiKernel 项目组在上述基础上修改。
+ * 修改记录（依据 Git 提交历史）：
+ *   2026-12-23  合入教师 Lab9 骨架；实现设备表初始化、/dev 节点创建、打开检查与读写分发，完善已删除 cwd 和打开模式校验。
+ *   2026-12-24  补充来源及修改声明。
+ *
+ * 许可：GNU General Public License v2.0，见仓库根目录 LICENSE。
+ * 详细来源及增量说明：docs/SOURCE-ATTRIBUTION.md
+ */
+
 #include "mod.h"
 #include "../mem/method.h"
 #include "../syscall/type.h"
 
 device_t device_table[N_DEVICE];
 
+/* 以下六个设备回调由 ECNU OSLab 2026 Lab9 框架提供。 */
 /* 标准输入设备 */
 static uint32 device_stdin_read(uint32 len, uint64 dst, bool is_user_dst)
 {
@@ -95,6 +113,7 @@ static uint32 device_gpt0_write(uint32 len, uint64 src, bool is_user_src)
 	return len;
 }
 
+/* 以下设备注册与管理函数由 HuiKernel 项目组基于教师设备表接口实现或修改。 */
 /* 注册设备 */
 static void device_register(uint32 index, char* name,
 	uint32(*read)(uint32, uint64, bool),

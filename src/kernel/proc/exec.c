@@ -1,4 +1,23 @@
+/*
+ * HuiKernel
+ *
+ * 基础来源：ECNU OSLab 2026 课程实验框架（Lab9 起阶段性框架）
+ * 上游仓库：https://gitee.com/liu-yan-0221/ecnu-oslab-2026-task
+ * 上游文件：src/kernel/proc/exec.c（other/lab9 @ a5b97aa）
+ * 参考版本：a5b97aa
+ *
+ * 本文件由 HuiKernel 项目组在上述基础上修改。
+ * 修改记录（依据 Git 提交历史）：
+ *   2026-12-23  合入教师 Lab9 骨架；实现 proc_exec 提交式 ELF 装载、入口范围与权限检查。
+ *   2026-12-24  补充来源及修改声明。
+ *
+ * 许可：GNU General Public License v2.0，见仓库根目录 LICENSE。
+ * 详细来源及增量说明：docs/SOURCE-ATTRIBUTION.md
+ */
+
 #include "mod.h"
+
+/* 以下 load_segment、prepare_heap、prepare_stack 由 ECNU OSLab 2026 Lab9 框架提供。 */
 
 /*
 	将ELF文件中的segment放入内存中制定位置
@@ -108,6 +127,8 @@ static uint64 prepare_stack(pgtbl_t new_pgtbl, char **argv, int *arg_count)
 
 	return sp;
 }
+
+/* 以下 proc_exec 实现由 HuiKernel 项目组基于教师提供的 ELF 装载接口完成。 */
 
 /*
 	执行ELF文件

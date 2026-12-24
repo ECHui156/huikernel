@@ -1,7 +1,26 @@
+/*
+ * HuiKernel
+ *
+ * 基础来源：ECNU OSLab 2026 课程实验框架（Lab8 起阶段性框架）
+ * 上游仓库：https://gitee.com/liu-yan-0221/ecnu-oslab-2026-task
+ * 上游文件：src/kernel/fs/inode.c（other/lab9 @ a5b97aa）
+ * 参考版本：a5b97aa
+ *
+ * 本文件由 HuiKernel 项目组在上述基础上修改。
+ * 修改记录（依据 Git 提交历史）：
+ *   2026-12-22  合入教师 Lab8 骨架；实现 inode 缓存、索引块分配回收、生命周期管理与数据读写。
+ *   2026-12-23  修复 inode 并发删除、编号复用竞争及边界检查。
+ *   2026-12-24  补充来源及修改声明。
+ *
+ * 许可：GNU General Public License v2.0，见仓库根目录 LICENSE。
+ * 详细来源及增量说明：docs/SOURCE-ATTRIBUTION.md
+ */
+
 #include "mod.h"
 
 extern super_block_t sb;
 
+/* 教师 Lab8 框架提供本文件接口与 free_data_blocks 外层遍历骨架；其余实现及修复由 HuiKernel 项目组完成。 */
 /* 内存中的inode资源集合 */
 static inode_t inode_cache[N_INODE];
 static spinlock_t lk_inode_cache;

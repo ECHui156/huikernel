@@ -1,3 +1,25 @@
+/*
+ * HuiKernel
+ *
+ * 基础来源：ECNU OSLab 2026 课程实验框架（Lab4 起阶段性框架）
+ * 上游仓库：https://gitee.com/liu-yan-0221/ecnu-oslab-2026-task
+ * 上游文件：src/kernel/proc/proc.c（other/lab9 @ a5b97aa）
+ * 参考版本：a5b97aa
+ *
+ * 本文件由 HuiKernel 项目组在上述基础上修改。
+ * 修改记录（依据 Git 提交历史）：
+ *   2026-12-01  引入 Lab4 进程模块骨架。
+ *   2026-12-19  实现首个用户进程、页表初始化与内核切换。
+ *   2026-12-20  合入 Lab5/Lab6 骨架并保留本地进程实现。
+ *   2026-12-21  实现多进程调度、生命周期、时钟等待与睡眠锁支持；修复调度中断状态、myproc 保护与锁序。
+ *   2026-12-22  合入 Lab7 磁盘初始化上下文，首进程进入内核时调用 fs_init。
+ *   2026-12-23  实现 Lab9 进程文件资源、cwd/标准流与 exec 接口适配。
+ *   2026-12-24  补充来源及修改声明。
+ *
+ * 许可：GNU General Public License v2.0，见仓库根目录 LICENSE。
+ * 详细来源及增量说明：docs/SOURCE-ATTRIBUTION.md
+ */
+
 #include "mod.h"
 
 // 这个文件通过make build生成, 是proczero对应的ELF文件

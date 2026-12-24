@@ -1,3 +1,26 @@
+/*
+ * HuiKernel
+ *
+ * 基础来源：ECNU OSLab 2026 课程实验框架（Lab3 起阶段性框架）
+ * 上游仓库：https://gitee.com/liu-yan-0221/ecnu-oslab-2026-task
+ * 上游文件：src/kernel/trap/trap_kernel.c（other/lab9 @ a5b97aa）
+ * 参考版本：a5b97aa
+ *
+ * 本文件由 HuiKernel 项目组在上述基础上修改。
+ * 修改记录（依据 Git 提交历史）：
+ *   2026-10-26  创建 Lab3 内核 Trap 处理骨架。
+ *   2026-10-27  实现 S-mode 软件/外设中断分发、PLIC 处理与时钟 tick 更新。
+ *   2026-12-01  接入 Lab4 Trap/返回路径框架。
+ *   2026-12-19  关闭调试时钟输出并适配用户态 Trap。
+ *   2026-12-20  修复 scause 原因码截断并增加异常表边界检查。
+ *   2026-12-21  实现 Lab6 时钟抢占与调度返回现场恢复。
+ *   2026-12-22  增加 VirtIO 磁盘中断分发。
+ *   2026-12-24  补充来源及修改声明。
+ *
+ * 许可：GNU General Public License v2.0，见仓库根目录 LICENSE。
+ * 详细来源及增量说明：docs/SOURCE-ATTRIBUTION.md
+ */
+
 #include "mod.h"
 #include "../proc/method.h"
 

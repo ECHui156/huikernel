@@ -1,3 +1,22 @@
+/*
+ * HuiKernel
+ *
+ * 基础来源：ECNU OSLab 2026 课程实验框架（Lab7 起阶段性框架）
+ * 上游仓库：https://gitee.com/liu-yan-0221/ecnu-oslab-2026-task
+ * 上游文件：src/kernel/fs/fs.c（other/lab9 @ a5b97aa）
+ * 参考版本：a5b97aa
+ *
+ * 本文件由 HuiKernel 项目组在上述基础上修改。
+ * 修改记录（依据 Git 提交历史）：
+ *   2026-12-21  合入教师 Lab7 骨架。
+ *   2026-12-22  实现超级块读取校验、file 表初始化、inode 初始化接入及失败路径处理。
+ *   2026-12-23  完成 Lab9 文件对象、设备分发与文件资源接口；修复目录连续读及全局 file 表耗尽创建顺序。
+ *   2026-12-24  补充来源及修改声明。
+ *
+ * 许可：GNU General Public License v2.0，见仓库根目录 LICENSE。
+ * 详细来源及增量说明：docs/SOURCE-ATTRIBUTION.md
+ */
+
 #include "mod.h"
 
 super_block_t sb; /* 超级块 */

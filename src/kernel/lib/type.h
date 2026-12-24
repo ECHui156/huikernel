@@ -1,3 +1,23 @@
+/*
+ * HuiKernel
+ *
+ * 基础来源：ECNU OSLab 2026 课程实验框架（Lab1 起阶段性框架）
+ * 上游仓库：https://gitee.com/liu-yan-0221/ecnu-oslab-2026-task
+ * 上游文件：src/kernel/lib/type.h（other/lab9 @ a5b97aa）
+ * 参考版本：a5b97aa
+ *
+ * 本文件由 HuiKernel 项目组在上述基础上修改。
+ * 修改记录（依据 Git 提交历史）：
+ *   2026-10-10  合并教师 Lab2 基础代码。
+ *   2026-10-27  修正 IER 收发中断位定义。
+ *   2026-12-01  增加 CPU 字段、对齐宏及进程类型依赖，适配 Lab4。
+ *   2026-12-23  合入教师 Lab9 框架并保留本地修正。
+ *   2026-12-24  补充来源及修改声明。
+ *
+ * 许可：GNU General Public License v2.0，见仓库根目录 LICENSE。
+ * 详细来源及增量说明：docs/SOURCE-ATTRIBUTION.md
+ */
+
 #pragma once
 #include "../arch/type.h"
 #include "../proc/type.h"

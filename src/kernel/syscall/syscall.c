@@ -1,3 +1,22 @@
+/*
+ * HuiKernel
+ *
+ * 基础来源：ECNU OSLab 2026 课程实验框架（Lab5 起阶段性框架）
+ * 上游仓库：https://gitee.com/liu-yan-0221/ecnu-oslab-2026-task
+ * 上游文件：src/kernel/syscall/syscall.c（other/lab9 @ a5b97aa）
+ * 参考版本：a5b97aa
+ *
+ * 本文件由 HuiKernel 项目组在上述基础上修改。
+ * 修改记录（依据 Git 提交历史）：
+ *   2026-12-20  合入 Lab5/Lab6 骨架并实现系统调用分发、参数读取与 tf 返回值写回。
+ *   2026-12-22  合入 Lab7 阶段测试系统调用分发表项。
+ *   2026-12-23  合入 Lab9 骨架，补齐 9–22 号系统调用分发表项并修复 exec 后 tf 刷新与表边界。
+ *   2026-12-24  补充来源及修改声明。
+ *
+ * 许可：GNU General Public License v2.0，见仓库根目录 LICENSE。
+ * 详细来源及增量说明：docs/SOURCE-ATTRIBUTION.md
+ */
+
 #include "mod.h"
 
 // 跳转表: 系统调用号 -> 系统调用服务函数

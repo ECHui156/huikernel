@@ -1,3 +1,23 @@
+/*
+ * HuiKernel
+ *
+ * 基础来源：ECNU OSLab 2026 课程实验框架（Lab3 起阶段性框架）
+ * 上游仓库：https://gitee.com/liu-yan-0221/ecnu-oslab-2026-task
+ * 上游文件：src/kernel/trap/timer.c（other/lab9 @ a5b97aa）
+ * 参考版本：a5b97aa
+ *
+ * 本文件由 HuiKernel 项目组在上述基础上修改。
+ * 修改记录（依据 Git 提交历史）：
+ *   2026-10-26  创建 Lab3 M-mode 时钟与 S-mode ticks 基础实现。
+ *   2026-10-27  实现 timer_create/update/get_ticks 的锁保护与 tick 统计。
+ *   2026-12-20  合入教师 Lab6 骨架接口。
+ *   2026-12-21  实现 timer_wait 睡眠等待并接入进程唤醒。
+ *   2026-12-24  补充来源及修改声明。
+ *
+ * 许可：GNU General Public License v2.0，见仓库根目录 LICENSE。
+ * 详细来源及增量说明：docs/SOURCE-ATTRIBUTION.md
+ */
+
 #include "mod.h"
 #include "../proc/method.h"
 
