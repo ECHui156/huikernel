@@ -1391,6 +1391,24 @@
   - 范围检查：`git diff --quiet -- src Makefile common.mk docs/lab-8-test-logs docs/lab-9-test-logs docs/lab-9需提交文件/tests LICENSE` 返回 0；`git status --short` 在追加本记录后仅显示 `README.md` 与 `docs/ai-usage.md` 修改；本轮未运行构建或 QEMU（纯文档修订）。
 - **关联**：本记录 `AI-20261224-02`；相关记录 `AI-20261224-01`、`AI-20261223-23`；分支 `master`；起点提交 `52f4ecf`；作业仓库 `https://gitee.com/hui242435/huikernel`；文件 `README.md`、`docs/ai-usage.md`；提交与推送结果以实际 Git 记录为准，不在此预造 SHA。
 
+### AI-20261224-03 · 2026-12-24 · 正式采用 CC BY-SA 4.0 文档许可并修正 README 剩余细节
+
+- **版本与范围**：`master` 分支，起点提交 `cf0ec17`；工作区初始存在 `README.md` 的已暂存修改（第 12 章两处句子的删减），本轮完整保留并继续修订同一文件；本轮仅新增 `LICENSE-DOCS.md`、修改 `README.md` 并追加本台账记录，未修改现有 `LICENSE`、`src/`、`Makefile`、`common.mk`、测试程序、构建脚本、已有实验报告、Spec、reflection、prompts、测试日志及截图，未修改历史提交或 `lab-1`–`lab-9` 分支，未切换分支，未重新构建或运行 QEMU；按用户授权仅暂存、提交并推送作业仓库 `master`。
+- **工具与模型**：Claude Code；实际模型 DeepSeek-V4.1-Flash。修改完成后使用 Claude Code 同模型只读复审子任务进行独立检查。
+- **场景与输入**：项目作者惠子谋明确表示已了解 CC BY-SA 4.0 的授权条件，同意将本项目中本人拥有著作权或有权许可的原创文档内容正式按照 CC BY-SA 4.0 国际许可协议公开发布，并授权新增 `LICENSE-DOCS.md`、修订 `README.md`、追加记录、提交及推送作业仓库 `master`。任务要求新增声明的适用原创文档范围、第三方材料例外、署名信息与源代码许可边界，不增加额外使用限制，不修改现有 `LICENSE`；同时修正三处细节：第 6.8 节按 Git 历史更正 `proc_exec` 归属（`a8ca084` 教师骨架中 `proc_exec` 为空函数，`962e73a` 首次正式实现已采用独立新页表和提交式替换，`35612e3` 补充 ELF 入口范围及执行权限检查），第 4.8 节限定 `fail_pgtbl` 仅覆盖可恢复失败路径并说明 panic/assert 不可恢复异常不在范围，第 1.2 节统计命令补全 `-- src Makefile common.mk` 并说明 `other` 是本项目教师仓库的本地远程名称。作者在任务中说明：ChatGPT 提供许可协议说明、授权声明草案、README 复检意见和本次修订提示词；未提供原始 ChatGPT 对话、具体模型/版本或逐条消息，本轮未直接调用 ChatGPT，本记录据作者说明整理，不虚构交互。
+- **AI 成果**：
+  - 仓库与历史核对：确认当前 `master` 起点为 `cf0ec17`，既有本地/远端分支与教师远程 `other` 配置；`git show a8ca084:src/kernel/proc/exec.c` 的 `proc_exec` 为空函数，`git show 962e73a:src/kernel/proc/exec.c` 已实现独立 `new_tf`/`new_pgtbl`、失败清理 `fail_pgtbl`、唯一提交点与旧资源销毁，`git show 35612e3 -- src/kernel/proc/exec.c` 增加入口地址范围和 PTE 有效叶子/`PTE_U`/`PTE_X` 检查；`src/kernel/proc/exec.c`、`src/kernel/syscall/sysfunc.c`、`src/kernel/mem/uvm.c`、`src/kernel/proc/proc.c` 与 `src/kernel/mem/pmem.c` 表明 `fail_pgtbl` 清理新页表及其 `new_tf` 资源，而参数预检查直接返回错误、底层 `pmem_alloc`/helper 仍保留 panic/assert 语义。
+  - `LICENSE-DOCS.md`：按作者确认的正文新增文档许可声明，采用 CC BY-SA 4.0，列明原创文档适用范围、混合文档边界、教师与第三方材料例外、署名信息及官方链接，并明确源代码继续适用根 `LICENSE`；未加入非商业、禁止修改或事先同意等额外限制，未将文件描述为 Creative Commons 官方证书或完整法律协议原文。
+  - `README.md`：第一章技术概况表改为源码 GPL-2.0 与原创文档 CC BY-SA 4.0 双许可说明；第 13.1 节替换为正式开源许可声明，删除“计划采用”“尚待作者确认”“尚无独立文档许可证”等过时描述，保留第 13.2 节致谢；全文核查无相互矛盾的待确认表述；更新第 12 章 AI 记录编号范围至 `AI-20261224-03`；第 1.2 节补充统计命令路径过滤、`other` 本地远程说明与文档不计入源码增量统计；第 4.8 节改写失败回滚范围并与下一段避免重复；第 6.8 节改写问题描述为设计时需要规避的风险与初版检查不足，保留原解决方案、验证结果与 `962e73a`/`35612e3` 记录。
+  - 只读独立复审：核对 `LICENSE-DOCS.md` 与用户给定正文一致，许可名称、授权主体、范围、例外、署名及官方链接完整；README 已正式采用 CC BY-SA 4.0 且无待确认残留，未将整个 `docs` 目录或教师材料一概重新授权；确认三处技术修正准确，13 个编号章节、5 张 Mermaid 图、38 个配平围栏标记、203 个本地相对链接、13 个目录锚点及表格格式正常，源码基线与原 `LICENSE` 未变；未发现需修正问题。
+- **人工处置**：项目作者提供明确授权声明、`LICENSE-DOCS.md` 正文、README 修订要求与提交推送授权；Claude Code 完成仓库调查、文档创建与修订、一致性检查及 Git 操作，未对教师材料或第三方内容重新授权，未修改源代码、测试、构建脚本、既有实验材料或原 `LICENSE`；按授权仅提交并推送 `master`，未修改其他分支、未强制推送、未重写历史。
+- **验证**：
+  - 源码/历史核对：`git show a8ca084:src/kernel/proc/exec.c` 仅含教师 helper 与空 `proc_exec`；`962e73a` 与 `35612e3` 的提交差异确认提交式替换和入口/权限检查归属；`git diff --quiet 32bdf52..HEAD -- src Makefile common.mk` 返回 0；`git diff --numstat other/lab9..HEAD -- src Makefile common.mk` 仍为 `other/lab9`（`a5b97aa`）之外 38 个文件、+4,434/−734 行。
+  - 许可与范围核对：`git diff --quiet -- LICENSE` 返回 0；`LICENSE` 与教师 `other/lab9:LICENSE` SHA-256 均为 `189b1af95d661151e054cea10c91b3d754e4de4d3fecfb074c1fb29476f7167b`；只允许的修改文件为 `README.md`、新增 `LICENSE-DOCS.md`、追加 `docs/ai-usage.md`。
+  - 文档/链接检查：README 970 行、23,964 个中文字符，13 个编号章节、5 张 Mermaid 图、38 个围栏标记（配平）、203 个本地相对链接全部存在、13 个目录锚点匹配、表格列数一致；`LICENSE-DOCS.md` 51 行，Markdown 标题与本地 `[LICENSE](LICENSE)` 链接有效；CC 官方链接与两个 Gitee 链接返回 HTTP 200；`git diff --check` 返回 0。
+  - 本轮未运行内核编译、QEMU 或测试（纯文档修订）；提交前 `git status --short` 仅显示允许的三个文件变化（含工作区初始已暂存的 README 修改）。
+- **关联**：本记录 `AI-20261224-03`；相关记录 `AI-20261224-02`、`AI-20261224-01`；分支 `master`；起点提交 `cf0ec17`；作业仓库 `https://gitee.com/hui242435/huikernel`；文件 `README.md`、`LICENSE-DOCS.md`、`docs/ai-usage.md`；提交与推送结果以实际 Git 记录为准，不在此预造 SHA。
+
 ### 记录 N：<任务名称>
 
 - **日期**：

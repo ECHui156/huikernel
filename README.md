@@ -39,7 +39,7 @@ HuiKernel 的目标是在清晰、可核验的教学框架内建立一个小型�
 | 系统调用 | 最终 ABI 共 22 个系统调用（编号 1–22），覆盖内存、进程、文件、目录与设备操作 |
 | 构建系统 | GNU Make；`riscv64-linux-gnu-gcc`/`ld`/`objcopy` 编译 RISC-V 内核与用户程序；主机 `gcc` 编译 `mkfs`；`xxd` 生成 `initcode.h` |
 | 完成程度 | Lab1–Lab9 均已实现；四项 Lab9 官方测试、阶段专项测试与自主测试均有真实 QEMU 记录；未开展系统化性能基准评估 |
-| 许可证 | 仓库根目录 `LICENSE` 为 GNU GPL-2.0；文档与赛事提交材料的许可边界见第 13 节 |
+| 许可证 | 源代码：[GPL-2.0](LICENSE)；原创文档：[CC BY-SA 4.0](LICENSE-DOCS.md)，具体范围及例外见第13节 |
 
 ### 1.1 已具备的系统能力
 
@@ -71,7 +71,7 @@ find src/kernel -type f \( -name '*.c' -o -name '*.h' -o -name '*.S' \) \
   -print0 | xargs -0 cat | wc -l
 ```
 
-相对于教师仓库的 Lab9 学生骨架（远端分支 `other/lab9`，提交 `a5b97aa`），对 `src/`、`Makefile` 和 `common.mk` 执行 `git diff --numstat other/lab9..HEAD` 得到 38 个文件、4,434 行新增、734 行删除。该差异包含恢复本地 Lab1–Lab8 实现、合入教师骨架、精确增量合并与后续修复，只用于说明相对基线的改动规模，不等同于独立的原创代码量，也不能据此推导 AI 与人工各自贡献的精确行数。更细的来源与 AI 分工见第 11、12 节。
+相对于教师仓库的 Lab9 学生骨架（远端分支 `other/lab9`，提交 `a5b97aa`），对 `src/`、`Makefile` 和 `common.mk` 执行 `git diff --numstat other/lab9..HEAD -- src Makefile common.mk` 得到 38 个文件、4,434 行新增、734 行删除。`other` 是本项目开发环境中教师仓库的本地远程名称；其他开发者需根据自己的远程配置使用相应名称。本次新增文档不计入源码增量统计。该差异包含恢复本地 Lab1–Lab8 实现、合入教师骨架、精确增量合并与后续修复，只用于说明相对基线的改动规模，不等同于独立的原创代码量，也不能据此推导 AI 与人工各自贡献的精确行数。更细的来源与 AI 分工见第 11、12 节。
 
 ## 2. 内核总体架构
 
@@ -524,8 +524,8 @@ flowchart LR
   4. 检查入口地址位于 `[USER_BASE, new_heap_top)` 且小于 `VA_MAX`，并通过 `vm_getpte` 确认入口 PTE 有效、是叶子、具有 `PTE_U` 和 `PTE_X`；
   5. `prepare_stack` 在 `[TRAPFRAME - PGSIZE, TRAPFRAME)` 映射一页用户栈，按 16 字节对齐从栈顶向下复制参数字符串和 `argv` 指针数组，设置 `argc`/`sp`；参数过多或超过一页时返回失败；
   6. 全部资源就绪后才执行唯一提交点：替换 `p->pgtbl`、`p->tf`、`heap_top`、`heap_base`、`ustack_npage = 1`、`mmap = NULL`，并以路径 basename 设置进程名；随后销毁旧页表、释放旧 mmap 节点，不再访问旧用户地址。
-  7. 提交前任意失败进入 `fail_pgtbl`，由 `uvm_destroy_pgtbl(new_pgtbl)` 释放新页表及其拥有的 `new_tf`，旧进程的页表、trapframe、堆栈、mmap 和执行位置保持不变，系统调用返回 `(uint64)-1`。
-- `syscall()` 在 `sys_exec` 返回后重新取得 `myproc()->tf`，把返回值 `argc` 写入新 trapframe 的 `a0`；`test_1` 因此看到 `a0 = 4` 和正确的 `argv`。教师提供的 `load_segment`/`prepare_heap`/`prepare_stack` 保留其 panic/assert 语义，本组的 `proc_exec` 在外围完成 ELF 范围、入口与页表权限检查，并在可恢复路径上统一回收新页表。
+  7. 新页表建立后，提交前可恢复的失败路径统一进入 `fail_pgtbl`，通过 `uvm_destroy_pgtbl(new_pgtbl)` 释放新页表及其拥有的 `new_tf` 等资源，保留原有进程地址空间，系统调用返回 `(uint64)-1`。参数预检查失败时直接返回错误；底层仍采用 panic/assert 的不可恢复异常不属于该回滚机制的覆盖范围。
+- `syscall()` 在 `sys_exec` 返回后重新取得 `myproc()->tf`，把返回值 `argc` 写入新 trapframe 的 `a0`；`test_1` 因此看到 `a0 = 4` 和正确的 `argv`。教师提供的 `load_segment`/`prepare_heap`/`prepare_stack` 保持原有实现，本组的 `proc_exec` 在其外围完成 ELF 范围、入口与页表权限检查，并在可恢复路径上统一回收新页表。
 
 **文件系统与首进程初始化**
 
@@ -626,7 +626,7 @@ sequenceDiagram
 
 ### 6.8 ELF 装载的提交式替换、入口权限与用户缓冲区检查
 
-- **问题**：初始 `proc_exec` 直接在当前进程页表/资源上推进，若文件校验、段装载或栈构造失败会破坏旧进程；构造新地址空间时也需确认入口指向用户可执行页，而不是任意 `entry` 值；`sys_read`/`sys_write` 若直接信任用户地址，非法或只读缓冲区会触发底层 `uvm_copyin/out` 断言。`sys_exec` 还需从旧页表安全读取 path/argv，并限制参数个数和总容量。
+- **问题**：若直接在当前进程地址空间中装载 ELF，文件校验、段装载或用户栈构造失败可能破坏旧程序的运行环境，因此需要在新地址空间完整建立后再执行替换。初版实现已采用独立新页表和提交式替换，但尚缺少对 ELF 入口地址范围及用户可执行权限的充分检查。此外，`sys_read`、`sys_write` 需要提前验证用户缓冲区权限，避免非法地址触发底层断言。`sys_exec` 也需要从旧页表安全读取路径与 argv，并限制参数个数和总容量。
 - **解决**：提交 `962e73a` 实现 `proc_exec` 的“新 trapframe + 新页表 → 校验/装载/建栈 → 唯一提交点 → 销毁旧资源”，失败 `fail_pgtbl` 只销毁新资源；`sys_exec` 用逐字节权限检查复制字符串和指针数组，最多 32 个参数并检查第 33 个指针为 `NULL`，一页 `argbuf` 在所有路径释放；`syscall()` 在服务返回后刷新当前 `tf`。提交 `35612e3` 补充入口 `[USER_BASE, new_heap_top) < VA_MAX` 检查与入口 PTE 有效叶子/`PTE_U`/`PTE_X` 检查，重构 `user_range_accessible` 并让 `sys_read`/`sys_write` 分别校验 `PTE_W`/`PTE_R`，零长度直接返回 0。
 - **验证**：默认双核完整 `-Werror` 构建下官方 `test_1` 输出 `argc=4`、四个正确参数、`INPUT/OUTPUT/ERROR: ECNU9` 与 `test sucess`；临时坏入口 ELF（`0x3000`/`0x2000`）测试返回 `-1` 且旧程序继续运行，32 次失败后空闲页稳定为 `(914, 31334)`；用户缓冲区测试输出 `EXEC_BAD_ENTRY_FAIL_PASS`、`BUFFER_FAIL_CASES_PASS`、`BUFFER_LEGAL_CROSS_PASS`、`BUFFER_CHECK_TEST_PASS`。该案例清楚区分了教师提供的 ELF helper（保留 panic/assert 语义）与本组提交的事务式控制、入口校验和用户地址检查。
 
@@ -949,22 +949,21 @@ HuiKernel 是课程与竞赛用途的小型教学内核，与成熟通用操作�
 
 本项目的 AI 协作分工、记录完整性与可核验范围如下，分工依据仓库记录与作者说明整理。
 
-**Claude Code + DeepSeek-V4.1-Flash。** 作为主要编程代理客户端与主要模型，承担绝大部分新增代码的生成与实现，以及骨架整合、重构、调试、测试执行和文档整理。`docs/ai-usage.md` 按稳定编号记录了 Lab4–Lab9 与项目文档维护过程中的工具、模型、场景、修改、验证与提交关联（包括 `AI-20261219-03` 至 `AI-20261224-02`）；`docs/ai-usage-lab1-3.md` 概括说明 Lab1–Lab3 多数代码由大模型辅助撰写或生成，未逐条记录每次模型与对话。
+**Claude Code + DeepSeek-V4.1-Flash。** 作为主要编程代理客户端与主要模型，承担绝大部分新增代码的生成与实现，以及骨架整合、重构、调试、测试执行和文档整理。`docs/ai-usage.md` 按稳定编号记录了 Lab4–Lab9 与项目文档维护过程中的工具、模型、场景、修改、验证与提交关联（包括 `AI-20261219-03` 至 `AI-20261224-03`）；`docs/ai-usage-lab1-3.md` 概括说明 Lab1–Lab3 多数代码由大模型辅助撰写或生成，未逐条记录每次模型与对话。
 
-**ChatGPT。** 据作者提供的实际工作方式及 Lab8/Lab9 既有披露，ChatGPT 对话端参与开发流程规划、技术设计讨论、前置Spec 决策建议、提示词设计、远程代码审查、问题定位、修复建议和阶段性完整性检查。仓库内现有文字仅概括提到“使用 ChatGPT 对话端辅助”，更细分工依据作者说明；具体模型/版本与逐条对话未完整归档，现有证据不足以将每项产出精确归属到具体对话或提交。
+**ChatGPT。** 据作者提供的实际工作方式及 Lab8/Lab9 既有披露，ChatGPT 对话端参与开发流程规划、技术设计讨论、前置Spec 决策建议、提示词设计、远程代码审查、问题定位、修复建议和阶段性完整性检查。
 
-**项目作者。** 负责开发任务组织、工作流程安排、教师仓库与作业仓库管理、上下文提供、AI 工具协调、方案选择与提交管理。其他人工设计、独立编码、人工测试或人工审查仅在存在对应记录时计入人工贡献。部分早期提交缺少结构化 AI 辅助说明，早期交互记录亦不完整；现有仓库保存了主要 AI 协作任务、提示与答复摘要及相关验证记录，并非完整原始聊天导出，相关原件与未归档对话的保存范围尚待作者确认。
+**项目作者。** 负责开发任务组织、工作流程安排、教师仓库与作业仓库管理、上下文提供、AI 工具协调、方案选择与提交管理。
 
 AI 成果与交互记录见 [`docs/ai-usage-lab1-3.md`](docs/ai-usage-lab1-3.md)、[`docs/ai-usage.md`](docs/ai-usage.md)、各 Lab 的 [`prompts.md`](docs/lab-9需提交文件/prompts.md) 与 [`reflection.md`](docs/lab-9需提交文件/reflection.md)。
 
 ## 13. 开源许可与致谢
 
-### 13.1 许可证核实
+### 13.1 开源许可
 
-- 仓库根目录 [`LICENSE`](LICENSE) 为 **GNU General Public License v2.0** 完整文本，与教师仓库 `other/lab9` 分支的 `LICENSE` 经 SHA-256 比对一致；仓库当前未在单个源文件头部附加单独版权/许可声明。源代码在现有仓库分发范围内遵循根 `LICENSE`，包括本组对源码的修改。
-- 教师提供的实验指导书、README、Spec、类型定义、骨架、驱动基础、测试和构建工具属于教师仓库材料，其版权和许可以原始仓库与作者说明为准；这些材料不纳入本项目对原创文档的 CC BY-SA 4.0 授权范围，`前置Spec.md`、`Spec提交模板.md` 等课程材料亦不视为本项目原创。
-- 本项目的原创文档（包括本 README、实验报告与过程性材料中由本项目撰写的部分）计划按作者提供的操作系统设计赛华东区域赛要求采用 **CC BY-SA 4.0**（赛事细则未在仓库单独存档）；仓库目前尚无独立的 CC BY-SA 4.0 文档许可证文件或逐文档授权声明，**该授权范围需要项目作者在赛事提交前确认并补充正式声明**。在作者确认并补充正式声明前，仓库现有 `LICENSE` 保持不变，原创文档的 CC BY-SA 4.0 授权尚待正式确认。
-- 未发现教师提供材料之外的额外第三方源码副本；若后续引入任何外部代码/文档，应在对应文件位置标明来源、作者、用途和许可证，并保留原有版权声明。
+- **源代码**：本项目沿用教师仓库的 GNU General Public License v2.0（GPL-2.0），详见 [LICENSE](LICENSE)。
+- **项目文档**：除另有说明外，本项目有权许可的原创文档内容采用[知识共享署名—相同方式共享 4.0 国际许可协议（CC BY-SA 4.0）](https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hans)发布，具体适用范围、署名信息及例外情况详见 [LICENSE-DOCS.md](LICENSE-DOCS.md)。
+- **第三方材料**：教师提供的实验指导书、实验题目、Spec 模板、参考图片、源代码、测试程序及其他第三方材料保留其原有版权与许可，不因本项目的文档授权声明而改变。
 
 ### 13.2 致谢
 
