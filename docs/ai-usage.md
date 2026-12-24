@@ -1356,6 +1356,25 @@
   - Git 检查：`git diff --check` 返回 0；`git status --short` 仅显示上述 6 个 Lab-9 相关 Markdown 文件被修改，无新增未跟踪文件；本轮未运行构建或 QEMU（纯文档修订），未执行 `git commit`、`git push`。
 - **关联**：本记录 `AI-20261223-23`；相关记录 `AI-20261223-13`、`AI-20261223-14`、`AI-20261223-21`、`AI-20261223-22`；分支 `lab-9`；当前提交 `ee00a63`；文件 `docs/lab-9.md`、`docs/lab-9需提交文件/tests/self-test.md`、`docs/lab-9需提交文件/{prompts.md,reflection.md,Spec提交模板.md}`、`docs/ai-usage.md`；本轮尚未创建提交。
 
+### AI-20261224-01 · 2026-12-24 · 重写 HuiKernel 项目总览 README.md 并核对来源、测试与许可
+
+- **版本与范围**：当前检出分支为 `master`，与 `lab-9` 指向同一提交 `07a157b`（工作区初始干净）；本轮仅将根目录教师 Lab9 实验指导书替换为项目总览 `README.md`，并在 `docs/ai-usage.md` 追加本记录；未修改 `src/`、`Makefile`、`common.mk`、教师官方测试、日志、截图、既有报告、Spec 或 `LICENSE`，未切换分支，未执行 `git add`、`git commit` 或 `git push`。
+- **工具与模型**：Claude Code；DeepSeek-V4.1-Flash。
+- **场景与输入**：用户要求为已完成 Lab1–Lab9 的 HuiKernel 编写高质量、完整、准确的总结性 `README.md`，面向课程教师/助教、操作系统设计赛评审和其他开发者，必须按 13 个章节组织（项目概况与技术概况表、Mermaid 总体架构、Lab1–Lab9 三阶段演进与依赖、核心模块设计含地址布局/系统调用/进程状态/文件系统/设备/ELF、真实 `test_1` 全链路案例、5–8 个工程改进案例、功能与性能测试及证据边界、编译运行复现、局限与未来、过程材料索引、教师来源与增量、AI 贡献披露、许可与致谢）；要求先阅读仓库源码、全部 Lab 报告/Spec/反思/测试/日志与 Git 历史及教师仓库引用，区分教师提供代码/项目实现/AI 生成内容与历史/最终版本测试，不得虚构性能、创新或人工贡献；仅允许修改 Lab9 相关 Markdown（可删除教师指导书 README 内容），不修改源码、测试、构建、既有实验材料、日志截图与许可证，不切换分支、提交或推送；完成后独立复审并额外检查竞赛材料缺口。
+- **AI 成果**：
+  - 仓库核对：`git status --short` 初始为空；当前分支 `master` 与 `lab-9` 同指 `07a157b`；远端包含 `other`（教师仓库 `https://gitee.com/liu-yan-0221/ecnu-oslab-2026-task`），教师分支为 `lab0`–`lab9`，`other/lab9` 为 `a5b97aa`；当前 `src/`、`Makefile`、`common.mk` 与 Lab9 测试基线 `32bdf52` 通过 `git diff --quiet 32bdf52..HEAD -- src Makefile common.mk` 比较无差异。
+  - 源码规模与来源统计：按 `wc -l` 口径，`src/` 共 71 个文件、9,546 行（`src/kernel` 56 文件/8,142 行，其中 `.c` 6,473、`.h` 1,355、`.S` 314；`src/user` 11 文件/893 行，其中 `.c` 661；`src/mkfs` 2 文件/437 行，其中 `mkfs.c` 330、`mkfs.h` 107；`src/loader` 2 文件/74 行），包含注释、空行与教师框架；相对 `other/lab9` 的 `src`/`Makefile`/`common.mk` 差异为 38 文件、+4,434/−734 行，已注明不等同独立原创行数。
+  - `README.md` 重写：当前 952 行、约 2.36 万中文字符、13 个编号章节、5 张 Mermaid 图（总体架构、用户系统调用时序、进程状态、fd→file→inode→磁盘关系、`test_1` 综合执行路径）、200 个本地相对链接与 13 个目录锚点；涵盖 22 个系统调用分类表、磁盘布局与 inode 索引、锁与同步机制表、设备 `gpt0` 仅为预设问答设备的说明、Lab1–Lab9 测试证据表、Lab9 官方与自主测试范围、无系统化性能基准的明确说明及基于源码的复杂度/锁竞争定性分析、复现命令（默认只跑 `test_1`、切换测试需改临时 `initcode.c` 并 clean rebuild）、GDB/清理、局限、证据索引、教师来源与增量、AI 披露和许可证边界。
+  - 文档一致性与合规核对：根 `LICENSE` 与教师 `other/lab9:LICENSE` SHA-256 均为 `189b1af9…f7167b`（GPL-2.0 字节一致）；仓库除根 `LICENSE` 外无其他许可证文件；未发现除教师指导书 `.gdbinit.tmpl-riscv` 说明外的 xv6 直接复制声明；README 将教师材料、项目增量、Claude Code/DeepSeek-V4.1-Flash、ChatGPT 对话端和项目作者职责分开披露，不编造 ChatGPT 未归档模型/对话或工作记录，并标注文档 CC BY-SA 4.0 授权范围需作者确认。
+  - 自检与独立复审中发现并修正 README 的事实/一致性问题：`mkfs` 最终布局按参数写入用户 ELF，仅 Lab8 历史教师工具预置 `ABCD.txt`/`abcd.txt`；Lab7 正式自主测试与历史临时测试 `self_reget_test`/`cross_proc_test`/`bitmap_status_test`/`alloc_exhaust_test` 分列；镜像容量由错误的“约 5.12 GiB”改为“约 5.00 GiB（5,124 MiB）”；源码行数统一按 `wc -l` 口径（总计 9,546 行，`src/user` 893、`mkfs` 437、`loader` 74）；Lab6 官方测试 4 的 `sleep tick diff = 30` 标注为临时插桩输出；`AI-20261223-13`/`14` 对文件与目录测试的覆盖归属按报告改正；ChatGPT 更细分工明确为作者说明且仓库只有概括性披露，CC BY-SA 4.0 要求注明来自作者提供的赛事说明；修正 Makefile 不向 `mkfs` 传内核镜像路径、VirtIO 环为 4 KiB 对齐/8 KiB 连续、`buffer_is_held` 与 bitmap/buffer 系统调用属 Lab7 历史（最终 22 项 ABI 不含）、`sys_exec` 路径在内核栈而 `argbuf` 仅存 argv 字符串、相对路径从 cwd 解析、标准 fd 与 `fork` 继承全部非空 fd、目录树 `main.c` 位置、`proc_fork` 仅无 PCB 时返回 -1、Lab1 历史 `started` 发布位置、`inode_free_new_block` 只回滚 bitmap、`/dev/zero` 每次调用一页、`N_BUFFER_TEST` 宏与 `make clean` 依赖原因、`proc_wait` 先写退出码再释放文件/cwd 等；`N_OPEN_FILE_PER_PROC` 拼写、Lab1 无锁/加锁输出对照、Lab5/Lab7 链接标签、QEMU 完整命令、切换测试时未使用 `arg0`–`arg3` 的 `-Werror` 提示及 Mermaid 标签兼容性均已修正。
+- **人工处置**：用户提供实际开发与 AI 分工、13 节结构要求及严格修改限制；AI 完成只读调查、README 重写与本台账追加，未修改任何源码/测试/构建/既有实验材料；README 尚待用户审阅，未提交或推送。
+- **验证**：
+  - 环境/基线：`gcc 11.4.0`、`riscv64-linux-gnu-gcc 11.4.0`、`qemu-system-riscv64 5.1.0`、Ubuntu 22.04.5；`git diff --quiet 32bdf52..HEAD -- src Makefile common.mk` 返回 0；`git diff --numstat other/lab9..HEAD -- src Makefile common.mk` 汇总 38 文件 +4,434/−734；源文件行数用 `find ... -print0 | xargs -0 cat | wc -l` 实测。
+  - Markdown/引用：README 952 行、38 个围栏标记（19 个代码块，其中 5 个 Mermaid）、200 个本地相对链接全部经 `Path.exists` 检查存在、13 个目录 TOC 锚点与标题匹配、表格列数一致、行尾无多余空白；Mermaid 块括号/引号配平并人工检查（本机无 Mermaid CLI，未做外部渲染）；`git diff --check` 返回 0。
+  - 范围检查：`git status --short` 仅显示 `README.md` 与 `docs/ai-usage.md` 修改（后者为本记录追加）；受保护路径 `src/`、`Makefile`、`common.mk`、`docs/` 既有文件、日志截图、`LICENSE` 未改动；未运行构建或 QEMU（本次仅文档建设），未执行 `git add`/`git commit`/`git push`。
+- **遗留与待作者确认（详见最终报告）**：本仓库尚无独立 CC BY-SA 4.0 文档许可文件/声明，需作者确认原创文档范围并补齐正式授权；早期 14 个项目提交（不含教师初始提交 `00f7ec8`）正文没有结构化 `AI 辅助说明`，Lab1–Lab3 仅有 `docs/ai-usage-lab1-3.md` 概括记录，ChatGPT 对话端具体模型/版本与逐条交互未归档，相关历史不能擅自改写，建议按赛事要求补充披露方案与原件索引；仓库缺少逐文件来源标注以及竞赛设计文档/答辩 PPT 成品。
+- **关联**：本记录 `AI-20261224-01`；相关记录 `AI-20261223-23`；分支 `master`（与 `lab-9` 同指提交 `07a157b`）；文件 `README.md`、`docs/ai-usage.md`；本轮尚未创建提交。
+
 ### 记录 N：<任务名称>
 
 - **日期**：
