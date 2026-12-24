@@ -1409,6 +1409,25 @@
   - 本轮未运行内核编译、QEMU 或测试（纯文档修订）；提交前 `git status --short` 仅显示允许的三个文件变化（含工作区初始已暂存的 README 修改）。
 - **关联**：本记录 `AI-20261224-03`；相关记录 `AI-20261224-02`、`AI-20261224-01`；分支 `master`；起点提交 `cf0ec17`；作业仓库 `https://gitee.com/hui242435/huikernel`；文件 `README.md`、`LICENSE-DOCS.md`、`docs/ai-usage.md`；提交与推送结果以实际 Git 记录为准，不在此预造 SHA。
 
+### AI-20261224-04 · 2026-12-24 · 补充源码来源标注、文件级修改声明与来源清单
+
+- **版本与范围**：`master` 分支，起点提交 `668ba74`（工作区初始干净；教师基线 `other/lab9` 为 `a5b97aa`，Lab9 功能测试基线为 `32bdf52`）；本轮调查 77 个受版本控制文件（`src/kernel/`、`src/user/`、`src/mkfs/`、`src/loader/`、`Makefile`、`common.mk` 共 73 个源码/构建文件，加 `.gdbinit.tmpl-riscv`、`registers.xml`、`.vscode/launch.json`、`.gitignore` 4 个调试/忽略配置文件）。仅修改源码/构建文件中的来源与修改声明注释、更新 `README.md`、新增 `docs/SOURCE-ATTRIBUTION.md` 并追加本记录；未修改现有代码语义、算法、函数、宏、常量、数据结构、接口、汇编指令、链接布局、构建行为、官方测试逻辑、既有实验报告、Spec、reflection、prompts、日志、截图、原 `LICENSE` 或 `LICENSE-DOCS.md`；未修改历史提交或 `lab-1`–`lab-9` 分支；按作者授权在本轮检查后提交并推送作业仓库 `master`。
+- **工具与模型**：Claude Code；实际模型 DeepSeek-V4.1-Flash。修改完成后使用 Claude Code 同模型只读复审子任务进行独立检查。作者在任务中说明：ChatGPT 提供此前仓库审查、许可证要求分析及本次执行提示词；未提供原始 ChatGPT 对话、具体模型版本或逐条消息，本记录据作者说明记载，不虚构交互。
+- **场景与输入**：项目作者要求完善 GPL-2.0 第 2(a) 条所需的文件级修改事实/日期声明及操作系统设计赛源码来源标注，严格区分教师原有内容、教师骨架上的实现、基于教师完整实现的修复、项目新增和第三方/混合来源；不得修改代码功能、汇编、链接/构建行为、官方测试、既有材料、原许可证或历史分支。任务要求先只读核实 `other/lab1`–`other/lab9` 与本地 `lab-1`–`lab-9`/`master` 历史，按 A–F 分类调查全部源码和构建文件，为可修改文件补充文件头及必要的局部来源注释，新增 `docs/SOURCE-ATTRIBUTION.md`，同步修正 README 统计口径与过时表述，完成字节级恢复、预处理、构建和 QEMU 回归后再提交推送。
+- **AI 成果**：
+  - **来源调查与分类**：核对 77 个文件与教师分支、当前 HEAD 和历史提交，得到 A 类 41 个（27 个教师代码/构建文件仅补来源声明，11 个 `src/user/*` 和 3 个配置仅清单登记）、B 类 27 个、C 类 8 个、D 类 0 个、E 类 1 个（`.gdbinit.tmpl-riscv`，教师 README 说明为 xv6 自带调试配置）、F 类 0 个；确认 `src/kernel/arch/method.h`、`arch/mod.h`、`boot/entry.S` 沿用教师 `other/lab1 @ 00f7ec8` 版本且非项目功能修改。
+  - **文件级声明**：在 62 个源码/构建文件顶部添加统一来源与修改声明（27 个 A 类仅声明“未修改功能/仅补充来源声明”；35 个 B/C 类列明教师 `LabN` 来源、`other/lab9 @ a5b97aa` 参考版本及逐日期修改摘要与 GPL-2.0 声明）；在 4 个混合来源文件添加 7 处局部注释——`proc/exec.c` 区分教师 `load_segment`/`prepare_heap`/`prepare_stack` 与本组 `proc_exec`，`fs/device.c` 区分教师六个设备回调与本组设备管理实现，`fs/dentry.c` 标明教师 `dentry_print`/`get_element`，`fs/inode.c` 标明教师接口与 `free_data_blocks` 外层遍历骨架。未修改 11 个 `src/user/*` 及 4 个调试/忽略配置，均在清单逐文件登记。
+  - **新增 docs/SOURCE-ATTRIBUTION.md**：记录项目/教师分支与提交、许可与来源原则、77 个文件 10 个模块表（当前文件相对链接、上游路径与版本、分类、项目增量、修改日期/提交依据）、8 项代表性增量贡献及真实提交 SHA、未修改教师/第三方材料、AI 分工、来源核查边界和本轮验证结果。
+  - **README.md 局部更新**：将统计明确标注为整理前 `668ba74` 基线并给出固定命令 `git diff --numstat other/lab9..668ba74 -- src Makefile common.mk`（38 文件、+4,434/−734）；补充整理后源码 71 文件、10,498 行（`src/kernel` 9,042、`src/user` 893、`src/mkfs` 467、`src/loader` 96）及相对 `other/lab9` 的 62 文件、+5,404/−734（含 952 行源码注释及 `Makefile`/`common.mk` 18 行注释），明确不代表新增功能/原创代码；更新 7.1 功能基线与注释整理关系，补充 `docs/SOURCE-ATTRIBUTION.md` 链接至第 10.3、11.1、11.2 节，更新第 12 章 AI 记录编号范围至 `AI-20261224-04`，并保留 13 个章节、5 张 Mermaid 图、8 个工程改进案例及所有真实测试记录。
+- **人工处置**：项目作者提供任务范围、GPL-2.0/竞赛来源标注要求、禁止修改边界及提交推送授权；Claude Code/DeepSeek 完成只读调查、注释与文档修改、验证脚本和 Git 操作；未修改任何可执行代码、官方测试、既有实验材料或许可证；项目作者负责目标与合规要求确认，具体来源判断均依据本地 Git 证据而非臆测。
+- **验证**：
+  - **字节级恢复**：按真实插入位置逆向移除 62 个文件的头注释及 4 个文件的 7 处局部注释后，与 `git show 668ba74:<path>` 逐字节比较全部一致（62/62），未统一空白、换行符或编码，未删除原有注释。
+  - **构建与预处理**：在独立临时副本中 `668ba74` 与整理后工作树均 `make -s clean && make -s build` 成功（原工具链、`-Wall -Werror`、双核、128 MiB、fresh `disk.img`）。对 70 个 C/头文件/预处理汇编文件执行相同参数 `riscv64-linux-gnu-gcc -E -P` 比较：69 个输出完全一致；`src/mkfs/mkfs.c` 仅因文件头增加 19 行使 glibc `assert` 展开的诊断行号从 `204` 变为 `223`（预处理器输出中文件名/行号常量差异），业务表达式、宏和常量均未改变；未插入 `#line`。
+  - **二进制/镜像**：去除 DWARF 调试信息后，基线与整理后内核及用户 ELF 哈希一致；同一临时路径顺序重建两版本后生成的 `target/mkfs/disk.img` 字节一致（SHA-256 相同）；未剥离内核 ELF 的差异仅为注释引起的调试行号/调试信息。
+  - **QEMU 回归**：在包含整理后工作树的独立临时副本依次完成 `test_1`、`test_2`、`test_3`、`test_4` 与 fd 耗尽自主测试 `test_fd_full.c`；五项均输出 `======== test sucess ========`、无 panic/assert，`self-test` 含 `FD_FULL_TEST_PASS`；去除启动前缀与 QEMU 退出提示后的串口输出与 `docs/lab-9-test-logs/` 既有留证逐行一致。正式仓库 `src/user/initcode.c` 和官方测试源码未被改写。
+  - **文档检查**：README 977 行、13 个编号章节、5 张 Mermaid 图、38 个配平围栏标记、209 个本地相对链接全部存在、13 个目录锚点匹配；`docs/SOURCE-ATTRIBUTION.md` 221 行、77 行文件清单且路径唯一、88 个本地相对链接全部存在、表格列数一致、无行尾空白；`git diff --check` 在配置 CRLF 感知设置后通过（仓库多数原有源文件为 CRLF，新增注释沿用原文件换行风格，未改编码/换行风格）。
+- **关联**：本记录 `AI-20261224-04`；相关记录 `AI-20261224-03`、`AI-20261224-02`、`AI-20261223-23`；分支 `master`；起点提交 `668ba74`；教师基线 `other/lab9 @ a5b97aa`；功能测试基线 `32bdf52`；文件 `README.md`、`docs/SOURCE-ATTRIBUTION.md`、`docs/ai-usage.md` 及 62 个带来源声明的源码/构建文件；提交与推送结果以实际 Git 记录为准，不预造新 SHA。
+
 ### 记录 N：<任务名称>
 
 - **日期**：

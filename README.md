@@ -1,6 +1,6 @@
 # HuiKernel
 
-HuiKernel 是华东师范大学 ECNU OSLab 2026 课程体系下，基于 RISC-V 64 位体系结构、运行于 QEMU `virt` 平台的教学型操作系统内核。项目使用 C 与 RISC-V 汇编实现，在教师提供的分阶段实验框架、接口定义、驱动基础与测试体系之上，完成了从 M-mode 启动、S-mode 内核初始化、Sv39 虚拟内存、Trap 与中断、多进程调度与生命周期，到块设备、简化文件系统、设备文件、ELF 装载与 22 个系统调用的完整链路。当前成果覆盖 Lab1–Lab9。仓库默认展示分支为 `master`，根目录 `README.md` 为项目总览；课程实验最终累积版本位于 `lab-9` 分支（截至本文档修订时，代码基线提交为 `07a157b`；其 `src/`、`Makefile` 和 `common.mk` 与 Lab9 功能及测试基线 `32bdf52` 保持一致）。
+HuiKernel 是华东师范大学 ECNU OSLab 2026 课程体系下，基于 RISC-V 64 位体系结构、运行于 QEMU `virt` 平台的教学型操作系统内核。项目使用 C 与 RISC-V 汇编实现，在教师提供的分阶段实验框架、接口定义、驱动基础与测试体系之上，完成了从 M-mode 启动、S-mode 内核初始化、Sv39 虚拟内存、Trap 与中断、多进程调度与生命周期，到块设备、简化文件系统、设备文件、ELF 装载与 22 个系统调用的完整链路。当前成果覆盖 Lab1–Lab9。仓库默认展示分支为 `master`，根目录 `README.md` 为项目总览；课程实验最终累积版本位于 `lab-9` 分支（截至本文档修订时，代码基线提交为 `07a157b`；Lab9 功能及测试基线为 `32bdf52`）。`master` 在整理前功能基线 `668ba74` 基础上补充了文件级来源与修改声明；相关整理仅涉及注释与文档，不改变功能与构建行为，详见第 11 节和 [docs/SOURCE-ATTRIBUTION.md](docs/SOURCE-ATTRIBUTION.md)。
 
 本文档面向课程教师、助教、操作系统设计赛评审以及其他希望了解实现细节的开发者，重点说明最终源码的实际设计、模块协作、测试证据、工程改进和已知边界。
 
@@ -54,7 +54,7 @@ HuiKernel 的目标是在清晰、可核验的教学框架内建立一个小型�
 
 ### 1.2 代码规模与统计口径
 
-以下数字来自当前仓库源码的实际统计，统计范围包含注释、空行和教师提供的框架代码，不将仓库总量当作项目作者独立编写的行数：
+以下为整理前功能基线提交 `668ba74` 的源码规模统计（按 `wc -l`，包含注释、空行和教师提供的框架代码，不将仓库总量当作项目作者独立编写的行数）：
 
 | 目录 | 文件数 | 行数 | 说明 |
 | --- | ---: | ---: | --- |
@@ -71,7 +71,9 @@ find src/kernel -type f \( -name '*.c' -o -name '*.h' -o -name '*.S' \) \
   -print0 | xargs -0 cat | wc -l
 ```
 
-相对于教师仓库的 Lab9 学生骨架（远端分支 `other/lab9`，提交 `a5b97aa`），对 `src/`、`Makefile` 和 `common.mk` 执行 `git diff --numstat other/lab9..HEAD -- src Makefile common.mk` 得到 38 个文件、4,434 行新增、734 行删除。`other` 是本项目开发环境中教师仓库的本地远程名称；其他开发者需根据自己的远程配置使用相应名称。本次新增文档不计入源码增量统计。该差异包含恢复本地 Lab1–Lab8 实现、合入教师骨架、精确增量合并与后续修复，只用于说明相对基线的改动规模，不等同于独立的原创代码量，也不能据此推导 AI 与人工各自贡献的精确行数。更细的来源与 AI 分工见第 11、12 节。
+相对于教师仓库的 Lab9 学生骨架（远端分支 `other/lab9`，提交 `a5b97aa`），对整理前提交 `668ba74` 执行 `git diff --numstat other/lab9..668ba74 -- src Makefile common.mk` 得到 38 个文件、4,434 行新增、734 行删除。`other` 是本项目开发环境中教师仓库的本地远程名称；其他开发者需根据自己的远程配置使用相应名称。该差异包含恢复本地 Lab1–Lab8 实现、合入教师骨架、精确增量合并与后续修复，只用于说明相对基线的改动规模，不等同于独立的原创代码量，也不能据此推导 AI 与人工各自贡献的精确行数。更细的来源与 AI 分工见第 11、12 节。
+
+截至本轮来源与修改声明整理完成，`src/` 仍为 71 个文件，按 `wc -l` 为 10,498 行（`src/kernel` 9,042、`src/user` 893、`src/mkfs` 467、`src/loader` 96）；较 `668ba74` 增加的 952 行全部为文件头来源/修改声明及局部来源注释，`Makefile` 与 `common.mk` 另增加 18 行 `#` 注释。包含这些注释后，当前工作树相对 `other/lab9` 的 `src/`、`Makefile`、`common.mk` 差异为 62 个文件、+5,404/−734 行（`git diff --numstat other/lab9 -- src Makefile common.mk`）；这些注释差异不代表新增内核功能或独立原创实现。逐文件来源、分类和修改日期见 [docs/SOURCE-ATTRIBUTION.md](docs/SOURCE-ATTRIBUTION.md)。
 
 ## 2. 内核总体架构
 
@@ -645,9 +647,9 @@ sequenceDiagram
 | 目标配置 | `CPUNUM=2`、`-m 128M -smp 2 -nographic`，`-machine virt -bios none` |
 | 编译选项 | `-Wall -Werror -O -fno-omit-frame-pointer -ggdb -gdwarf-2 -MD -mcmodel=medany -ffreestanding -fno-common -nostdlib -mno-relax -I.`，附带工具链支持的 `-fno-stack-protector`/非 PIE 选项 |
 | 磁盘配置 | 每次 `make clean && make build` 生成新的 `target/mkfs/disk.img`（5,373,079,552 字节），VirtIO MMIO 块设备接入 |
-| 测试方式 | 功能测试在独立临时副本或对应历史分支中执行；Lab8/Lab9 保存纯串口日志与截图；README 文档修订未重新运行 QEMU |
+| 测试方式 | 功能测试在独立临时副本或对应历史分支中执行；Lab8/Lab9 保存纯串口日志与截图；本轮来源注释整理在独立临时副本完成构建与回归，不改变正式仓库测试入口 |
 
-本节列出的环境为 Lab9 最终测试环境。各阶段测试结果以对应实验分支、提交及当时保存的实验记录为准；Lab7–Lab9 涉及磁盘镜像的测试使用对应阶段生成的 `disk.img`。Lab9 的最终官方与自主测试基线为提交 `32bdf52`，后续 `b0d169e` 保存日志/截图，`40dff14`、`ee00a63`、`07a157b` 只增加报告、Spec 材料和文档修订；已用 `git diff --quiet 32bdf52..HEAD -- src Makefile common.mk` 确认最终源码与测试基线一致。
+本节列出的环境为 Lab9 最终测试环境。各阶段测试结果以对应实验分支、提交及当时保存的实验记录为准；Lab7–Lab9 涉及磁盘镜像的测试使用对应阶段生成的 `disk.img`。Lab9 的最终官方与自主测试基线为提交 `32bdf52`，后续 `b0d169e` 保存日志/截图，`40dff14`、`ee00a63`、`07a157b` 只增加报告、Spec 材料和文档修订。`master` 的功能代码基线为 `668ba74`（当时 `src/`、`Makefile`、`common.mk` 与 `32bdf52` 一致）；其后的文件级来源与修改声明整理仅增加注释，不改变功能与构建行为，详见 [docs/SOURCE-ATTRIBUTION.md](docs/SOURCE-ATTRIBUTION.md)。历史功能测试结论仍以 `32bdf52` 及对应留证为准。
 
 ### 7.2 各阶段功能测试汇总
 
@@ -906,6 +908,7 @@ HuiKernel 是课程与竞赛用途的小型教学内核，与成熟通用操作�
 - Lab9 官方截图与自主测试截图：[official-test-1.png](docs/lab-9需提交文件/tests/official-test-1.png)、[official-test-2.png](docs/lab-9需提交文件/tests/official-test-2.png)、[official-test-3.png](docs/lab-9需提交文件/tests/official-test-3.png)、[official-test-4.png](docs/lab-9需提交文件/tests/official-test-4.png)、[self-test.png](docs/lab-9需提交文件/tests/self-test.png)。
 - Lab4–Lab8 的截图、测试说明与提交材料分别位于 `docs/lab-4需提交文件/tests/`–`docs/lab-8需提交文件/tests/`，各 Lab 的报告通过相对链接引用。
 - AI 使用记录：[Lab1–Lab3 大模型使用情况说明](docs/ai-usage-lab1-3.md)、[Lab4–Lab9 AI 使用台账](docs/ai-usage.md)；代表性提示词摘要见各 Lab 的 `prompts.md`，问题反思见各 Lab 的 `reflection.md`。
+- 源码来源与增量贡献说明：[docs/SOURCE-ATTRIBUTION.md](docs/SOURCE-ATTRIBUTION.md)。
 
 ### 10.4 原始实验指导材料
 
@@ -930,6 +933,8 @@ HuiKernel 是课程与竞赛用途的小型教学内核，与成熟通用操作�
 
 教师提供的实验指导书、测试、类型定义、骨架和工具仍属于其原有来源，不纳入本项目原创贡献。教师仓库根 `LICENSE` 与本项目根 `LICENSE` 均为 GPL-2.0 文本（字节级一致，见第 13 节）。
 
+每个源码、头文件、汇编、链接脚本及构建文件的来源、分类、项目增量与修改日期，统一记录在 [docs/SOURCE-ATTRIBUTION.md](docs/SOURCE-ATTRIBUTION.md)。其中 `2026-12-24` 是本次来源与许可声明维护日期；无法添加文件内注释的教师官方测试、用户运行库和部分配置文件在来源清单中逐文件登记，并明确其与竞赛逐位置标注要求仍需协调的边界。
+
 ### 11.2 本项目完成的增量
 
 在上述基础版本上，本项目完成了：
@@ -939,7 +944,9 @@ HuiKernel 是课程与竞赛用途的小型教学内核，与成熟通用操作�
 - **健壮性与缺陷修复**：修复 `scause` 截断、调度中断状态、内核拷贝用户栈扩页、Buffer Cache 自死锁/耗尽、bitmap 错误传播、inode 并发删除竞争、超长路径与越界 inode 编号、目录逻辑偏移、全局/进程 file 表耗尽副作用、父子目录 `nlink`、ELF 入口权限、用户 read/write 缓冲区检查，以及教师 `mkfs` 的 32 位偏移溢出和 `block_read` 误用 `write` 等；
 - **测试与文档**：执行官方测试与自主边界测试，保存 Lab8/Lab9 真实串口日志与截图，撰写 Lab1–Lab9 实验报告、Spec 提交材料、反思、AI 台账与本文档。
 
-相对教师骨架的代码差异统计为 38 个文件、+4,434/−734 行（`git diff --numstat other/lab9..HEAD -- src Makefile common.mk`），包含本地恢复/合入教师骨架与后续修复，不能等同于个人独立编写行数。
+整理前功能基线 `668ba74` 相对教师骨架的代码差异统计为 38 个文件、+4,434/−734 行（`git diff --numstat other/lab9..668ba74 -- src Makefile common.mk`），包含本地恢复/合入教师骨架与后续修复，不能等同于个人独立编写行数。
+
+本轮在 27 个教师提供的代码/构建文件头补充来源声明，并在 35 个基于教师框架修改或实现的源码与头文件头补充来源、修改记录和 GPL-2.0 声明；官方用户程序、部分配置文件和教师原样辅助实现按保护边界仅在清单登记或在局部注释中标明范围。当前工作树相对 `other/lab9` 的 `src/`、`Makefile`、`common.mk` 差异为 62 个文件、+5,404/−734 行（包含上述全部注释，不代表新增功能代码）；整理后源码为 71 个文件、10,498 行（较 `668ba74` 增加 952 行注释，另 `Makefile`/`common.mk` 增加 18 行）。逐文件分类、上游路径、修改日期和例外说明见 [docs/SOURCE-ATTRIBUTION.md](docs/SOURCE-ATTRIBUTION.md)。
 
 ### 11.3 与 xv6 等开源项目的关系
 
@@ -949,7 +956,7 @@ HuiKernel 是课程与竞赛用途的小型教学内核，与成熟通用操作�
 
 本项目的 AI 协作分工、记录完整性与可核验范围如下，分工依据仓库记录与作者说明整理。
 
-**Claude Code + DeepSeek-V4.1-Flash。** 作为主要编程代理客户端与主要模型，承担绝大部分新增代码的生成与实现，以及骨架整合、重构、调试、测试执行和文档整理。`docs/ai-usage.md` 按稳定编号记录了 Lab4–Lab9 与项目文档维护过程中的工具、模型、场景、修改、验证与提交关联（包括 `AI-20261219-03` 至 `AI-20261224-03`）；`docs/ai-usage-lab1-3.md` 概括说明 Lab1–Lab3 多数代码由大模型辅助撰写或生成，未逐条记录每次模型与对话。
+**Claude Code + DeepSeek-V4.1-Flash。** 作为主要编程代理客户端与主要模型，承担绝大部分新增代码的生成与实现，以及骨架整合、重构、调试、测试执行和文档整理。`docs/ai-usage.md` 按稳定编号记录了 Lab4–Lab9 与项目文档维护过程中的工具、模型、场景、修改、验证与提交关联（包括 `AI-20261219-03` 至 `AI-20261224-04`）；`docs/ai-usage-lab1-3.md` 概括说明 Lab1–Lab3 多数代码由大模型辅助撰写或生成，未逐条记录每次模型与对话。
 
 **ChatGPT。** 据作者提供的实际工作方式及 Lab8/Lab9 既有披露，ChatGPT 对话端参与开发流程规划、技术设计讨论、前置Spec 决策建议、提示词设计、远程代码审查、问题定位、修复建议和阶段性完整性检查。
 
